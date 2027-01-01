@@ -79,13 +79,13 @@ OneClick_Patch.bat
 
 等價於 `python oneclick.py apply --launch`：先備份 → 打補丁 → 驗證 → 帶乾淨環境變數重新拉起 IDE。若先前已套用舊版補丁，先跑 `python oneclick.py repair` 即可一步還原並以修正後設定重新打補丁。
 
-### 2.5️⃣ 日常啟動（免黑框、免重打補丁）
+### 3️⃣ 日常啟動（免重打補丁）
 
-補丁與 `CODEBUDDY_DISABLE_SENSITIVE_PROTECTION=1` 都已持久化，平時**不需要再跑 `OneClick_Patch.bat`**。雙擊 **`Start_CodeBuddy.vbs`**（可右鍵 → 建立快捷方式放到桌面或釘在工作列）：它會在背景清除從 `Explorer` 繼承的舊版環境變數再拉起 IDE，**完全不顯示黑色命令視窗**，啟動後即結束。
+補丁與 `CODEBUDDY_DISABLE_SENSITIVE_PROTECTION=1` 都已持久化，平時直接雙擊 **`CodeBuddy_Dismantled.bat`** 即可（可建快捷方式釘在工作列）：它會先清除從 `Explorer` 繼承的舊版環境變數再拉起 IDE，`start` 完就自動關窗，**不會常駐黑框**；不需再跑 `OneClick_Patch.bat`。
 
 > **為什麼要清舊環境？** Windows 改了 `HKCU\Environment` 不會更新已執行行程（例如桌面 `Explorer`）的環境區塊。若曾在舊版補丁下登入，`Explorer` 仍會把 `CODEBUDDY_REMOTE_CONFIG_DISABLED=1` 與 `CBC_SANDBOX_APPROVAL_TIMEOUT_MS=1000` 傳給新開的程式，導致雲端模型清單（如 `hy4.1-flash`）消失、工具呼叫超時——即使登錄檔與程式檔案都已經是乾淨的。想日後**直接雙擊 `CodeBuddy CN.exe`** 也乾淨，重啟一次 `Explorer` 或登出再登入即可。
 
-### 3️⃣ 一鍵還原
+### 4️⃣ 一鍵還原
 
 想回到官方原版，雙擊 **`OneClick_Restore.bat`**，或執行：
 
@@ -208,7 +208,7 @@ python oneclick.py rollback --force       # 即使偵測到 IDE 行程仍強制�
 | `oneclick_config.json` | 參數化路徑、環境變數覆寫與啟動器名稱 |
 | `OneClick_Patch.bat` | Windows 一鍵安裝入口：`apply --launch` |
 | `OneClick_Restore.bat` | Windows 一鍵還原入口：`rollback` |
-| `CodeBuddy_Dismantled.bat` | 設定三個環境變數的獨立啟動器 |
+| `CodeBuddy_Dismantled.bat` | 日常啟動器：清除舊版遺留環境變數並拉起 IDE |
 | `README.md` | 本文（繁體中文優先） |
 | `README.en.md` | English version |
 

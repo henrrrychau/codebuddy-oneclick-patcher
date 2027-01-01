@@ -265,7 +265,6 @@ DEFAULT_CONFIG = {
     "launcher_name": "OneClick_Patch.bat",
     "restore_name": "OneClick_Restore.bat",
     "env_launcher_name": "CodeBuddy_Dismantled.bat",
-    "silent_launcher_name": "Start_CodeBuddy.vbs",
     "process_names": ["CodeBuddy CN.exe", "CodeBuddy.exe", "CodeBuddy CN"],
 }
 
@@ -1149,18 +1148,8 @@ def write_launchers(cfg: dict, live: dict) -> dict:
         *env_lines,
         'start "" "%s"' % exe,
     ])
-    silent_vbs = TOOLKIT / cfg.get("silent_launcher_name", "Start_CodeBuddy.vbs")
-    vbs = "\r\n".join([
-        "' Hidden launcher: clear inherited legacy env vars via the generated batch,",
-        "' then start the IDE with no console window.",
-        "Set fso = CreateObject(\"Scripting.FileSystemObject\")",
-        "Set sh = CreateObject(\"WScript.Shell\")",
-        "bat = fso.BuildPath(fso.GetParentFolderName(WScript.ScriptFullName), \"%s\")" % cfg["env_launcher_name"],
-        "sh.Run \"\"\"\" & bat & \"\"\"\", 0, False",
-    ]) + "\r\n"
-    silent_vbs.write_bytes(vbs.encode("ascii"))
     return {"apply": str(patch_bat), "rollback": str(restore_bat),
-            "env_launch": str(env_bat), "silent_launch": str(silent_vbs)}
+            "env_launch": str(env_bat)}
 
 
 def launch_ide(cfg: dict, live: dict) -> dict:

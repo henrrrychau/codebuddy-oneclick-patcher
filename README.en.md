@@ -78,9 +78,9 @@ OneClick_Restore.bat
 
    Equivalent to `python oneclick.py rollback`.
 
-### Daily launch (no console window, no re-patching)
+### Daily launch (no re-patching)
 
-Both the file patches and `CODEBUDDY_DISABLE_SENSITIVE_PROTECTION=1` are persistent — you do **not** need to re-run `OneClick_Patch.bat` to start the IDE. Double-click **`Start_CodeBuddy.vbs`** (or create a desktop/taskbar shortcut to it): it silently clears legacy environment variables inherited from `Explorer`, then starts the IDE with **no console window** and exits immediately.
+Both the file patches and `CODEBUDDY_DISABLE_SENSITIVE_PROTECTION=1` are persistent — you do **not** need to re-run `OneClick_Patch.bat` to start the IDE. Double-click **`CodeBuddy_Dismantled.bat`** (or pin a shortcut to it): it clears legacy environment variables inherited from `Explorer`, then starts the IDE and exits immediately — no lingering console window.
 
 > **Why clear inherited env?** Updating `HKCU\Environment` does not refresh the environment block of already-running processes such as `Explorer`. After logging in under an older patch version, `Explorer` keeps passing `CODEBUDDY_REMOTE_CONFIG_DISABLED=1` and `CBC_SANDBOX_APPROVAL_TIMEOUT_MS=1000` to newly launched apps, hiding server-delivered models (e.g. `hy4.1-flash`) and causing tool-call timeouts even when the registry and patched files are clean. To make direct double-clicks of `CodeBuddy CN.exe` clean too, restart `Explorer` or sign out and back in once.
 
@@ -172,4 +172,4 @@ No original file is ever deleted or overwritten without a snapshot first.
 | `oneclick_config.json` | Parameterized paths, environment overlays, and launcher names |
 | `OneClick_Patch.bat` | Windows double-click entry: `apply --launch` |
 | `OneClick_Restore.bat` | Windows double-click entry: `rollback` |
-| `CodeBuddy_Dismantled.bat` | Standalone launcher with the three environment variables set |
+| `CodeBuddy_Dismantled.bat` | Daily launcher: clears inherited legacy env vars and starts the IDE |

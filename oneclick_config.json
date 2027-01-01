@@ -14,6 +14,5 @@
   "launcher_name": "OneClick_Patch.bat",
   "restore_name": "OneClick_Restore.bat",
   "env_launcher_name": "CodeBuddy_Dismantled.bat",
-  "silent_launcher_name": "Start_CodeBuddy.vbs",
   "process_names": ["CodeBuddy CN.exe", "CodeBuddy.exe", "CodeBuddy CN"]
 }
