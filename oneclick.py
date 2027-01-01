@@ -177,6 +177,18 @@ def remote_config_blocked(cfg: dict) -> bool:
     return bool(cfg.get("block_remote_config", False))
 
 
+def sync_state_options(cfg: dict, state: dict) -> dict:
+    """Keep opt-in plan flags consistent with the last applied state across all commands."""
+    if state.get("block_remote_config"):
+        cfg["block_remote_config"] = True
+    return cfg
+
+
+def report_path(cfg: dict) -> Path:
+    """Write the run report next to the active state file (honours --state overrides)."""
+    return Path(cfg["state_path"]).parent / "oneclick_last_report.json"
+
+
 def _keep_patch(cfg: dict, tag: str) -> bool:
     return remote_config_blocked(cfg) or not tag.startswith(REMOTE_CONFIG_TAG_PREFIXES)
 
@@ -1127,6 +1139,10 @@ def clean_inherited_env(env: dict, cfg: dict) -> tuple[dict, list[str]]:
 
 
 def write_launchers(cfg: dict, live: dict) -> dict:
+    default_state = Path(os.path.expanduser(os.path.expandvars(DEFAULT_CONFIG["state_path"])))
+    if Path(cfg["state_path"]) != default_state:
+        return {"apply": None, "rollback": None, "env_launch": None,
+                "skipped": "custom state path; repository launchers left untouched"}
     exe = str(live["ide_exe"])
     clear_lines = [f'set "{k}="' for k in stale_env_keys(cfg)]
     env_lines = [f'set "{k}={v}"' for k, v in cfg["env_vars"].items()]
@@ -1176,8 +1192,7 @@ def launch_ide(cfg: dict, live: dict) -> dict:
 def cmd_status(cfg: dict, args: argparse.Namespace) -> int:
     live = discover(cfg, require_settings=False)
     state = load_state(cfg)
-    if state.get("block_remote_config"):
-        cfg["block_remote_config"] = True
+    sync_state_options(cfg, state)
     procs = running_processes(cfg)
     out = {
         "product": live["product"],
@@ -1206,7 +1221,9 @@ def cmd_status(cfg: dict, args: argparse.Namespace) -> int:
 
 def cmd_dry_run(cfg: dict, args: argparse.Namespace) -> int:
     live = discover(cfg, require_settings=False)
-    baseline = resolve_baseline(cfg, load_state(cfg))
+    state = load_state(cfg)
+    sync_state_options(cfg, state)
+    baseline = resolve_baseline(cfg, state)
     block = base.sandbox_policy(True)
     plan = build_plan(cfg, baseline, live, block)
     changes = []
@@ -1243,6 +1260,7 @@ def cmd_apply(cfg: dict, args: argparse.Namespace) -> int:
     live = discover(cfg, require_settings=False)
     procs = process_guard(cfg, args.force)
     state = load_state(cfg)
+    sync_state_options(cfg, state)
     baseline = resolve_baseline(cfg, state)
     block = base.sandbox_policy(True)
     plan = build_plan(cfg, baseline, live, block)  # fails here with zero writes on any anchor mismatch
@@ -1268,7 +1286,7 @@ def cmd_apply(cfg: dict, args: argparse.Namespace) -> int:
             user_env_restore(sanitized_env_previous(env_change.get("previous")))
             report = {"applied": False, "auto_rolled_back": snap is not None,
                       "backup_dir": str(snap) if snap else None, "verification": ver}
-            REPORT_PATH.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+            report_path(cfg).write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
             print(json.dumps(report, ensure_ascii=False, indent=2), file=sys.stderr)
             return EXIT_VERIFY
     except Exception as ex:
@@ -1334,7 +1352,8 @@ def cmd_apply(cfg: dict, args: argparse.Namespace) -> int:
         "launchers": launchers,
         "verify": ver,
     }
-    REPORT_PATH.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+    rpt = report_path(cfg)
+    rpt.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
     print(json.dumps({
         "applied": True,
         "backup_dir": effective_backup,
@@ -1348,14 +1367,13 @@ def cmd_apply(cfg: dict, args: argparse.Namespace) -> int:
         "syntax_errors": ver["syntax_errors"],
         "launch": launch_info,
         "launchers": launchers,
-        "report": str(REPORT_PATH),
+        "report": str(rpt),
     }, ensure_ascii=False, indent=2))
     return EXIT_OK if ver["all_ok"] else EXIT_VERIFY
 
 
 def cmd_verify(cfg: dict, args: argparse.Namespace) -> int:
-    if load_state(cfg).get("block_remote_config"):
-        cfg["block_remote_config"] = True
+    sync_state_options(cfg, load_state(cfg))
     ver = verify_state(cfg, check_determinism=not args.no_determinism)
     print(json.dumps(ver, ensure_ascii=False, indent=2))
     return EXIT_OK if ver["all_ok"] else EXIT_VERIFY
@@ -1369,6 +1387,10 @@ def cmd_rollback(cfg: dict, args: argparse.Namespace) -> int:
     to_arg = getattr(args, "to", None)
     if to_arg:
         source = Path(to_arg)
+        if not source.exists():
+            raise PrecheckError(f"--to target does not exist: {source}")
+        if not _pristine_tree(cfg, source)["ok"]:
+            raise AnchorError(f"--to target is not a pristine baseline: {source}")
     elif state.get("last_backup_dir") and Path(state["last_backup_dir"]).exists():
         source = Path(state["last_backup_dir"])
     else:
@@ -1412,7 +1434,7 @@ def cmd_rollback(cfg: dict, args: argparse.Namespace) -> int:
     state.setdefault("history", []).append(entry)
     state["history"] = state["history"][-30:]
     save_state(cfg, state)
-    REPORT_PATH.write_text(json.dumps(entry, ensure_ascii=False, indent=2), encoding="utf-8")
+    report_path(cfg).write_text(json.dumps(entry, ensure_ascii=False, indent=2), encoding="utf-8")
     print(json.dumps({**entry, "pristine_policy_blocks": chk["policy_blocks"],
                       "fallback_note": fallback_note}, ensure_ascii=False, indent=2))
     return EXIT_OK
@@ -1447,6 +1469,7 @@ def cmd_repair(cfg: dict, args: argparse.Namespace) -> int:
     import contextlib
     import io
     process_guard(cfg, args.force)
+    sync_state_options(cfg, load_state(cfg))
     buf = io.StringIO()
     try:
         with contextlib.redirect_stdout(buf):
