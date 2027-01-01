@@ -2,6 +2,8 @@
 
 English | [繁體中文](README.zh-TW.md)
 
+**Currently supported version:** CodeBuddy CN / WorkBuddy Code CN `1.122.1` (build `570875a1`, commit `570875a150137842d9d70f54a381f5c25a2dc4ce`). Other builds fail safely on anchor mismatch with exit code `3`.
+
 A deterministic, reversible patcher and full restore tool for the locally installed **CodeBuddy CN / WorkBuddy Code CN** IDE. It rewrites the IDE's local refusal policy, disables local guardrail hooks and audit short-circuits, neutralizes UI refusal banners, and can restore every touched file byte-for-byte to its original state.
 
 > This tool modifies files on your own machine. Use it only on an installation you own and are authorized to modify. It does not contact any external service, does not collect telemetry, and does not embed credentials.
