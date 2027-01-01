@@ -93,7 +93,7 @@ OneClick_Patch.bat
 OneClick_Restore.bat
 ```
 
-等價於 `python oneclick.py rollback`。
+等價於 `python oneclick.py rollback`。還原時會一併清除舊版補丁遺留的 `CODEBUDDY_REMOTE_CONFIG_DISABLED` 與 `CBC_SANDBOX_APPROVAL_TIMEOUT_MS`，避免雲端模型清單消失；完成後重啟一次 `Explorer`（或登出再登入）讓桌面環境生效。
 
 > ### 😰 第一次不敢下手？
 > 先跑 **`python oneclick.py dry-run`** —— 只會在記憶體裡算出完整計畫，**一個位元組都不寫**。

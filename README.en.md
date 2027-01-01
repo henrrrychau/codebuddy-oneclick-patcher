@@ -76,7 +76,7 @@ OneClick_Patch.bat
 OneClick_Restore.bat
 ```
 
-   Equivalent to `python oneclick.py rollback`.
+   Equivalent to `python oneclick.py rollback`. Also removes the two legacy env vars left by older patch versions (`CODEBUDDY_REMOTE_CONFIG_DISABLED` and `CBC_SANDBOX_APPROVAL_TIMEOUT_MS`) so cloud model catalogs stay available; restart `Explorer` (or sign out and back in) once afterwards to refresh the desktop environment.
 
 ### Daily launch (no re-patching)
 

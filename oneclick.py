@@ -1376,7 +1376,12 @@ def cmd_rollback(cfg: dict, args: argparse.Namespace) -> int:
         src_label = f"{source.origin}: {source.label}"
 
     restored = restore_snapshot(cfg, source, live)
-    env_restored = user_env_restore(state.get("user_env_previous"))
+    # Legacy vars from older patch versions are pollution, not the user's original
+    # environment: restoring them re-disables remote config and hides cloud models.
+    raw_previous = state.get("user_env_previous") or {}
+    clean_previous = {k: (None if k in LEGACY_ENV_KEYS else v)
+                      for k, v in raw_previous.items()}
+    env_restored = user_env_restore(clean_previous)
     chk = pristine_check(cfg)
     syntax = [{"file": str(fp), **syntax_check(fp, live["node"])}
               for _, (fp, _) in all_targets(cfg).items() if fp.is_file()]
@@ -1389,12 +1394,11 @@ def cmd_rollback(cfg: dict, args: argparse.Namespace) -> int:
                             + json.dumps({"issues": chk["issues"], "syntax_errors": [x for x in syntax if not x["ok"]]},
                                          ensure_ascii=False))
 
-    prev_env = state.get("user_env_previous") or {}
-    legacy_restored = [k for k in stale_env_keys(cfg)
-                       if prev_env.get(k) is not None and env_restored.get("restored")]
+    legacy_cleaned = [k for k in LEGACY_ENV_KEYS
+                      if raw_previous.get(k) is not None and env_restored.get("restored")]
     entry = {"action": "rollback", "timestamp": dt.datetime.now().isoformat(timespec="seconds"),
              "source": src_label, "files_restored": len(restored), "user_env": env_restored,
-             "legacy_env_restored": legacy_restored, "ok": ok}
+             "legacy_env_cleaned": legacy_cleaned, "ok": ok}
     state["status"] = "ROLLED_BACK"
     state["last_rollback_at"] = entry["timestamp"]
     state["rollback_source"] = src_label
