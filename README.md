@@ -1,5 +1,7 @@
 # CodeBuddy CN One-Click Patcher
 
+English | [繁體中文](README.zh-TW.md)
+
 A deterministic, reversible patcher and full restore tool for the locally installed **CodeBuddy CN / WorkBuddy Code CN** IDE. It rewrites the IDE's local refusal policy, disables local guardrail hooks and audit short-circuits, neutralizes UI refusal banners, and can restore every touched file byte-for-byte to its original state.
 
 > This tool modifies files on your own machine. Use it only on an installation you own and are authorized to modify. It does not contact any external service, does not collect telemetry, and does not embed credentials.
