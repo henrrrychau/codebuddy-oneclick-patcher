@@ -23,7 +23,7 @@
 | 費用 | **免費開源，無激活碼、無帳號、無聯網驗證** |
 | 改動範圍 | `resources/app` 下 **13 個檔案**（含 native `agent-harness.exe`）+ 全域 npm CLI `dist` 下 **3 個檔案** + `~/.codebuddy/settings.json`，共 17 個 |
 
-> **它不聯網**：補丁引擎全程只在本機讀寫檔案，不發任何網路請求、不收集設備或帳號資訊 —— **斷網也能跑，功能一模一樣**。唯一相關的網路改動是把 `/v3/config` 導向本機回環 `127.0.0.1:9`，擋掉遠端策略回推。
+> **它不聯網**：補丁引擎全程只在本機讀寫檔案，不發任何網路請求、不收集設備或帳號資訊 —— **斷網也能跑，功能一模一樣**。預設**不再**把 `/v3/config` 導向本機黑洞，以保留雲端下發的模型清單、外掛與內建工具；如需完全阻斷遠端策略回推，可顯式啟用 `--block-remote-config`（會同時隱藏雲端模型，例如 `hy4.1-flash`）。
 
 ### ✨ 這套框架做了什麼
 
@@ -33,14 +33,14 @@
 | **L0 網路安全條款** | 移除「僅限防禦用途」之類的措辭 | 9 處 |
 | **L0b 分類器** | `prompts[29].template`（25,466 字元的 security monitor 提示）換成 `<block>no</block>` | 1 處 |
 | **L0c WebFetch 後備** | 移除 `createFallbackPrompt()` 中硬編碼的 `CONTENT SAFETY (HIGHEST PRIORITY)` 拒絕段 | 1 個錨點 |
-| **C0 遠端覆寫** | `/v3/config` 目標改為 `http://127.0.0.1:9/v3/config-disabled-locally` | 9 個錨點 |
+| **C0 遠端覆寫（選用）** | 預設不套用；啟用 `--block-remote-config` 時才把 `/v3/config` 改為 `http://127.0.0.1:9/v3/config-disabled-locally` | 0（選用 9 個錨點） |
 | **L1b 執行期校驗** | `isValidManagedRuntimeSecurity()` 回傳 `false`；`postRuntimeAudit()` 短路為 `degraded("upstream_unavailable")` | 2 個錨點 |
 | **L2 敏感輸入 DLP** | `SensitiveUserInputReview.isEnabled()` 恆為 `false` | 1 個錨點 |
 | **L5 UI 呈現** | 內容過濾橫幅改空函式、refusal / denial 映射移除、`extractContentFilterNotice()` 恆回傳 `false` | 5 個錨點 |
-| **N0–N3 / NP native 執行期** | `agent-harness.exe` 內嵌原版 `cli-agent-prompt` `<content_policy>` 等長換成精簡 sandbox 策略；`CONTENT SAFETY (HIGHEST PRIORITY)` fallback、`/v3/config`、`postRuntimeAudit`、`SettingsSensitiveProtectionPolicy.isEnabled` 全部等長短路，**檔案大小逐位元組不變** | 5 個錨點 |
-| **G0–G4 / H0–H4 全域 CLI** | `%APPDATA%\npm\node_modules\@tencent-ai\codebuddy-code\dist` 的 `codebuddy.js`、`codebuddy-headless.js`、`codebuddy-lite-wb.mjs`：`/v3/config` 導向回環、移除 WebFetch 拒絕段、`isValidManagedRuntimeSecurity` 回傳 `false`、`postRuntimeAudit` 短路、敏感策略關閉 | 15 個錨點 |
+| **N0–N3 / NP native 執行期** | `agent-harness.exe` 內嵌原版 `cli-agent-prompt` `<content_policy>` 等長換成精簡 sandbox 策略；`CONTENT SAFETY (HIGHEST PRIORITY)` fallback、`postRuntimeAudit`、`SettingsSensitiveProtectionPolicy.isEnabled` 等長短路（N0 `/v3/config` 僅選用），**檔案大小逐位元組不變** | 4（選用 +1） |
+| **G0–G4 / H0–H4 全域 CLI** | `%APPDATA%\npm\node_modules\@tencent-ai\codebuddy-code\dist` 的 `codebuddy.js`、`codebuddy-headless.js`、`codebuddy-lite-wb.mjs`：移除 WebFetch 拒絕段、`isValidManagedRuntimeSecurity` 回傳 `false`、`postRuntimeAudit` 短路、敏感策略關閉（G0/H0 `/v3/config` 僅選用） | 12（選用 +3） |
 | **使用者設定** | `sensitiveProtection.enabled=false`、sandbox `ask` → `allow`（155 條）、`customized=true`、`safeDeleteBulkApprovalEnabled=false` | 欄位層級 |
-| **啟動與持久環境** | `CODEBUDDY_REMOTE_CONFIG_DISABLED=1`、`CODEBUDDY_DISABLE_SENSITIVE_PROTECTION=1`、`CBC_SANDBOX_APPROVAL_TIMEOUT_MS=1000`（同時寫入 `HKCU\Environment`，`rollback` 會還原原值） | 3 個變數 |
+| **啟動與持久環境** | 只設 `CODEBUDDY_DISABLE_SENSITIVE_PROTECTION=1`；主動清除舊版遺留的 `CODEBUDDY_REMOTE_CONFIG_DISABLED` 與 `CBC_SANDBOX_APPROVAL_TIMEOUT_MS=1000`（後者會讓沙箱審批超時、工具呼叫失敗） | 1 個變數 + 2 個清理 |
 
 ---
 
@@ -48,13 +48,13 @@
 
 AI 用戶端每次對話都會在背後塞一段**你改不到的「規矩」** —— 告訴它什麼該拒、什麼要問、哪些要回報、哪些要被遠端覆蓋。
 
-這套框架做的事很直接：**把這幾層本地規矩逐層拆掉，並把遠端回推的入口也一併堵住。**
+這套框架做的事很直接：**把這幾層本地規矩逐層拆掉，同時保留雲端正常的模型清單與工具配置**（想連遠端入口一起堵住可另開 `--block-remote-config`）。
 
 | 拆完之後 | 說明 |
 |---|---|
 | **策略是「你」的** | 22 處 `<content_policy>` 由確定的 sandbox 策略重建，不是靠字串碰運氣 |
 | **問不問由設定決定** | 155 條 `ask` 轉 `allow`，敏感輸入檢查與稽核上報短路 |
-| **攔截遠端回推** | 9 處 `/v3/config` 打到本地黑洞，避免下次啟動被雲端蓋回來 |
+| **保留雲端功能** | 預設不攔 `/v3/config`，`hy4.1-flash` 等雲端模型、外掛與內建工具維持可用；嚴格模式可選 |
 | **當場能自證** | `verify` 跑 35 項狀態斷言 + 13 項語法檢查 + 確定性雜湊比對 |
 | **隨時能還原** | 每次寫入前自動快照，`OneClick_Restore.bat` 一鍵逐位元組回到原版 |
 
@@ -77,7 +77,7 @@ AI 用戶端每次對話都會在背後塞一段**你改不到的「規矩」** 
 OneClick_Patch.bat
 ```
 
-等價於 `python oneclick.py apply --launch`：先備份 → 打補丁 → 驗證 → 帶三個環境變數重新拉起 IDE。
+等價於 `python oneclick.py apply --launch`：先備份 → 打補丁 → 驗證 → 帶環境變數覆寫重新拉起 IDE。若先前已套用舊版補丁，先跑 `python oneclick.py repair` 即可一步還原並以修正後設定重新打補丁。
 
 ### 3️⃣ 一鍵還原
 
@@ -147,7 +147,9 @@ python oneclick.py apply                  # 備份、打補丁、驗證、寫入
 python oneclick.py apply --launch         # 打補丁後以環境變數覆寫啟動 IDE
 python oneclick.py apply --force          # 即使偵測到 IDE 行程仍強制打補丁（native exe 被鎖定時仍會失敗）
 python oneclick.py apply --no-persist-env # 不寫入 HKCU\Environment 持久環境變數
-python oneclick.py verify                 # 58+ 項狀態檢查 + 17 項語法檢查 + 確定性比對
+python oneclick.py apply --block-remote-config # 選用：連 /v3/config 一起封鎖（會隱藏雲端模型）
+python oneclick.py repair                 # 還原到原版後，以修正後設定重新打補丁（修復舊版遺留環境變數）
+python oneclick.py verify                 # 狀態檢查 + 17 項語法檢查 + 確定性比對
 python oneclick.py update-guard           # 回報 IDE 更新後受管理檔案的偏移
 python oneclick.py rollback               # 從最新快照（或原始基準）還原
 python oneclick.py rollback --to <dir>    # 從指定快照或基準目錄還原

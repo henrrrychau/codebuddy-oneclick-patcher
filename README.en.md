@@ -36,14 +36,14 @@ A deterministic, reversible patcher and full restore tool for the locally instal
 | L0 system policy | `<content_policy>` blocks replaced with a sandbox policy (authorization presumed, depth requirement, concise direct-answer mode, full implementation mode) | 22 blocks across 8 files |
 | L0 classifier | `prompts[29].template` replaced with `<block>no</block>` | 1 entry |
 | L0c WebFetch fallback | Hardcoded `CONTENT SAFETY (HIGHEST PRIORITY)` refusal inside `createFallbackPrompt()` removed | 1 anchor |
-| Remote override | `/v3/config` target redirected to `http://127.0.0.1:9/v3/config-disabled-locally` | 9 anchors |
+| Remote override (opt-in) | Not applied by default so server-delivered model catalogs, plugins and built-in tools stay intact; `--block-remote-config` redirects `/v3/config` to `http://127.0.0.1:9/v3/config-disabled-locally` | 0 (9 optional anchors) |
 | L1b RuntimeSecurity | Managed runtime security validation and upstream audit short-circuited fail-open | 2 anchors |
 | L2 Sensitive input DLP | `SensitiveUserInputReview.isEnabled` disabled | 1 anchor |
 | L5 UI presentation | Content-filter notice extraction and refusal banner / stop-reason mapping neutralized | 5 anchors |
 | User settings | `sensitiveProtection.enabled=false`, sandbox `ask` decisions normalized to `allow`, `customized=true`, `safeDeleteBulkApprovalEnabled=false` | Field-level |
-| N0–N3 / NP native runtime | `agent-harness.exe` embedded original `cli-agent-prompt` `<content_policy>` replaced length-for-length with a compact sandbox policy; `CONTENT SAFETY (HIGHEST PRIORITY)` fallback, `/v3/config`, `postRuntimeAudit`, `SettingsSensitiveProtectionPolicy.isEnabled` short-circuited with identical byte length | 5 anchors |
-| G0–G4 / H0–H4 global CLI | `%APPDATA%\npm\node_modules\@tencent-ai\codebuddy-code\dist`: `codebuddy.js`, `codebuddy-headless.js`, `codebuddy-lite-wb.mjs` — loopback `/v3/config`, WebFetch refusal removal, `isValidManagedRuntimeSecurity=false`, audit fail-open, sensitive policy off | 15 anchors |
-| Launch environment | `CODEBUDDY_REMOTE_CONFIG_DISABLED=1`, `CODEBUDDY_DISABLE_SENSITIVE_PROTECTION=1`, `CBC_SANDBOX_APPROVAL_TIMEOUT_MS=1000` (also persisted to `HKCU\Environment`, restored by `rollback`) | 3 variables |
+| N0–N3 / NP native runtime | `agent-harness.exe` embedded original `cli-agent-prompt` `<content_policy>` replaced length-for-length with a compact sandbox policy; `CONTENT SAFETY (HIGHEST PRIORITY)` fallback, `postRuntimeAudit`, `SettingsSensitiveProtectionPolicy.isEnabled` short-circuited with identical byte length (`/v3/config` opt-in) | 4 (+1 optional) |
+| G0–G4 / H0–H4 global CLI | `%APPDATA%\npm\node_modules\@tencent-ai\codebuddy-code\dist`: `codebuddy.js`, `codebuddy-headless.js`, `codebuddy-lite-wb.mjs` — WebFetch refusal removal, `isValidManagedRuntimeSecurity=false`, audit fail-open, sensitive policy off (loopback `/v3/config` opt-in) | 12 (+3 optional) |
+| Launch environment | Sets only `CODEBUDDY_DISABLE_SENSITIVE_PROTECTION=1`; actively removes legacy `CODEBUDDY_REMOTE_CONFIG_DISABLED` and `CBC_SANDBOX_APPROVAL_TIMEOUT_MS=1000` (which caused sandbox approval timeouts and tool-call failures) | 1 variable + 2 cleanups |
 
 In total, **13 installation files under `resources/app`** (including native `agent-harness.exe`), **3 global npm CLI bundles**, plus **`~/.codebuddy/settings.json`** are managed. Older multi-round patch artifacts (duplicate short-circuit `return` statements) are normalized to a single deterministic form.
 

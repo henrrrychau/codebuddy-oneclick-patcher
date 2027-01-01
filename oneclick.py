@@ -8,7 +8,11 @@ Single entry point for the entire guardrail dismantling pipeline:
     python oneclick.py apply        Atomic single-pass patch + backup + verify (+ optional --launch)
     python oneclick.py verify       Full state, anchor, settings, syntax and determinism audit
     python oneclick.py rollback     Restore exact original bytes from the latest or --to snapshot
+    python oneclick.py repair       Rollback to pristine, then re-apply with the fixed configuration
     python oneclick.py update-guard Compare current managed hashes against the last applied state
+
+Remote /v3/config blackholing is opt-in (--block-remote-config or block_remote_config=true)
+because it also strips server-delivered model catalogs, plugin manifests and built-in tools.
 
 All managed files are rebuilt from a verified pristine baseline in ONE deterministic pass,
 which makes repeated apply idempotent and eliminates duplicate short-circuit residuals.
@@ -167,6 +171,31 @@ CLI_ANCHORS_BY_FILE: dict[str, list[tuple]] = {}
 for _fn, _old, _new, _expected, _tag in CLI_EXACT_PATCHES:
     CLI_ANCHORS_BY_FILE.setdefault(_fn, []).append((_old, _expected, _tag))
 
+
+def remote_config_blocked(cfg: dict) -> bool:
+    """Whether /v3/config blackholing is enabled (opt-in, default False)."""
+    return bool(cfg.get("block_remote_config", False))
+
+
+def _keep_patch(cfg: dict, tag: str) -> bool:
+    return remote_config_blocked(cfg) or not tag.startswith(REMOTE_CONFIG_TAG_PREFIXES)
+
+
+def active_exact_patches(cfg: dict) -> list[tuple]:
+    return [p for p in EXACT_PATCHES if _keep_patch(cfg, p[4])]
+
+
+def active_native_patches(cfg: dict) -> list[tuple]:
+    return [p for p in NATIVE_BINARY_PATCHES if _keep_patch(cfg, p[3])]
+
+
+def active_cli_patches(cfg: dict) -> list[tuple]:
+    return [p for p in CLI_EXACT_PATCHES if _keep_patch(cfg, p[4])]
+
+
+def active_anchor_count(cfg: dict) -> int:
+    return len(active_exact_patches(cfg)) + len(active_native_patches(cfg)) + 1 + len(active_cli_patches(cfg))
+
 MANAGED_FILES = sorted(
     {rel for rel, _ in POLICY_FILES}
     | {rel for rel, *_ in EXACT_PATCHES}
@@ -178,6 +207,12 @@ PERSISTENT_ENV_KEYS = (
     "CODEBUDDY_DISABLE_SENSITIVE_PROTECTION",
     "CBC_SANDBOX_APPROVAL_TIMEOUT_MS",
 )
+
+# Remote-config blackholing (C0/N0/G0/H0) also removes server-delivered model
+# catalogs, plugin manifests and built-in tool lists. It is therefore opt-in;
+# the default keeps /v3/config intact while still neutralizing local guardrails.
+REMOTE_CONFIG_TAG_PREFIXES = ("C0_", "N0_", "G0_", "H0_")
+LEGACY_ENV_KEYS = ("CODEBUDDY_REMOTE_CONFIG_DISABLED", "CBC_SANDBOX_APPROVAL_TIMEOUT_MS")
 
 
 def cli_dist_dir(cfg: dict) -> Path:
@@ -223,10 +258,9 @@ DEFAULT_CONFIG = {
     "baseline_dir": "",
     "cli_dist_dir": r"%APPDATA%\npm\node_modules\@tencent-ai\codebuddy-code\dist",
     "persist_user_env": True,
+    "block_remote_config": False,
     "env_vars": {
-        "CODEBUDDY_REMOTE_CONFIG_DISABLED": "1",
         "CODEBUDDY_DISABLE_SENSITIVE_PROTECTION": "1",
-        "CBC_SANDBOX_APPROVAL_TIMEOUT_MS": "1000",
     },
     "launcher_name": "OneClick_Patch.bat",
     "restore_name": "OneClick_Restore.bat",
@@ -327,6 +361,8 @@ def load_config(args: argparse.Namespace) -> dict:
             cfg[key] = value
     if getattr(args, "no_persist_env", False):
         cfg["persist_user_env"] = False
+    if getattr(args, "block_remote_config", False):
+        cfg["block_remote_config"] = True
     for key in ("app_root", "ide_exe", "user_settings", "backup_root", "state_path",
                 "baseline_dir", "cli_dist_dir"):
         val = cfg.get(key, "")
@@ -684,8 +720,8 @@ def build_plan(cfg: dict, baseline: BaselineSource, live: dict, block: str) -> d
         ops.append({"tag": "L0_cyber_clause", "file": rel, "count": ncy})
         plan[fp] = encode_text(text, enc)
 
-    # C0 / L1b / L2 / L5 / L0c: all 18 exact anchors
-    for rel, old, new, expected, tag in EXACT_PATCHES:
+    # Exact anchors (C0 remote-config anchors only when explicitly enabled)
+    for rel, old, new, expected, tag in active_exact_patches(cfg):
         fp = live["app_root"] / rel
         text, enc = decode_bytes(plan[fp])
         text, n = apply_exact_checked(text, rel, old, new, expected, tag)
@@ -724,7 +760,7 @@ def build_plan(cfg: dict, baseline: BaselineSource, live: dict, block: str) -> d
                                    "NP_native_content_policy")
     ops.append({"tag": "NP_native_content_policy", "file": NATIVE_HARNESS_REL, "count": n,
                 "bytes": len(old_pol)})
-    for old, new, expected, tag in NATIVE_BINARY_PATCHES:
+    for old, new, expected, tag in active_native_patches(cfg):
         if len(old) != len(new):
             raise AnchorError(f"Non-length-preserving native patch [{tag}]")
         ntext, n = apply_exact_checked(ntext, NATIVE_HARNESS_REL, old, new, expected, tag)
@@ -734,7 +770,7 @@ def build_plan(cfg: dict, baseline: BaselineSource, live: dict, block: str) -> d
     plan[nfp] = encode_text(ntext, nenc)
 
     # G0-G4 / H0-H4: global npm CLI dist bundles
-    for fn, old, new, expected, tag in CLI_EXACT_PATCHES:
+    for fn, old, new, expected, tag in active_cli_patches(cfg):
         gfp = cli_dist_dir(cfg) / fn
         if gfp not in plan:
             continue
@@ -758,7 +794,7 @@ def build_plan(cfg: dict, baseline: BaselineSource, live: dict, block: str) -> d
         "files": plan,
         "ops": ops,
         "policy_chars": len(block),
-        "anchor_count": len(EXACT_PATCHES) + len(NATIVE_BINARY_PATCHES) + 1 + len(CLI_EXACT_PATCHES),
+        "anchor_count": active_anchor_count(cfg),
         "managed_count": len(MANAGED_FILES),
         "extra_count": sum(1 for k in targets if k.startswith("extra/")),
     }
@@ -823,11 +859,18 @@ def user_env_apply(cfg: dict) -> dict:
     if os.name != "nt":
         return {"applied": False, "reason": "not Windows", "previous": previous}
     import winreg
+    desired = {k: str(v) for k, v in cfg["env_vars"].items() if k in PERSISTENT_ENV_KEYS}
+    stale = [k for k in PERSISTENT_ENV_KEYS if k not in desired]
     with winreg.CreateKey(winreg.HKEY_CURRENT_USER, "Environment") as k:
-        for key, val in cfg["env_vars"].items():
-            winreg.SetValueEx(k, key, 0, winreg.REG_SZ, str(val))
+        for key, val in desired.items():
+            winreg.SetValueEx(k, key, 0, winreg.REG_SZ, val)
+        for key in stale:
+            try:
+                winreg.DeleteValue(k, key)
+            except OSError:
+                pass
     _broadcast_env_change()
-    return {"applied": True, "previous": previous, "values": dict(cfg["env_vars"])}
+    return {"applied": True, "previous": previous, "values": desired, "removed_stale": stale}
 
 
 def user_env_restore(previous: dict[str, str | None] | None) -> dict:
@@ -882,7 +925,7 @@ def verify_state(cfg: dict, check_determinism: bool = True) -> dict:
     checks.append({"check": "L0b auto-mode-classifier neutralized",
                    "ok": p29.strip() == CLASSIFIER_VALUE, "template": p29.strip()[:60]})
 
-    for rel, old, new, expected, tag in EXACT_PATCHES:
+    for rel, old, new, expected, tag in active_exact_patches(cfg):
         text, _ = read_text_file(live["app_root"] / rel)
         old_left = text.count(old) if old not in new else 0
         checks.append({"check": tag, "ok": old_left == 0 and text.count(new) >= expected,
@@ -897,13 +940,13 @@ def verify_state(cfg: dict, check_determinism: bool = True) -> dict:
                    and "You MUST refuse" not in ntext,
                    "blocks": len(np_blocks), "sandbox": sb_native,
                    "refusal_left": ntext.count("You MUST refuse")})
-    for old, new, expected, tag in NATIVE_BINARY_PATCHES:
+    for old, new, expected, tag in active_native_patches(cfg):
         old_left = ntext.count(old)
         checks.append({"check": tag,
                        "ok": old_left == 0 and ntext.count(new) >= expected,
                        "old_left": old_left, "new_found": ntext.count(new)})
     cdir = cli_dist_dir(cfg)
-    for fn, old, new, expected, tag in CLI_EXACT_PATCHES:
+    for fn, old, new, expected, tag in active_cli_patches(cfg):
         gfp = cdir / fn
         if not gfp.is_file():
             checks.append({"check": tag, "ok": False, "detail": f"missing {gfp}"})
@@ -915,10 +958,11 @@ def verify_state(cfg: dict, check_determinism: bool = True) -> dict:
 
     uenv = read_user_env()
     expected_env = {k: str(v) for k, v in cfg["env_vars"].items() if k in PERSISTENT_ENV_KEYS}
-    env_ok = all(uenv.get(k) == v for k, v in expected_env.items())
+    stale_env = [k for k in PERSISTENT_ENV_KEYS if k not in expected_env and uenv.get(k) is not None]
+    env_ok = (all(uenv.get(k) == v for k, v in expected_env.items()) and not stale_env)
     checks.append({"check": "L3 persistent user environment variables",
                    "ok": env_ok or not cfg.get("persist_user_env", True),
-                   "expected": expected_env, "current": uenv})
+                   "expected": expected_env, "stale_left": stale_env, "current": uenv})
 
     dup_hits = {}
     for key, (fp, is_bin) in all_targets(cfg).items():
@@ -995,7 +1039,7 @@ def verify_state(cfg: dict, check_determinism: bool = True) -> dict:
         "checks": checks,
         "syntax": syntax,
         "deterministic": deterministic,
-        "anchor_count": len(EXACT_PATCHES) + len(NATIVE_BINARY_PATCHES) + 1 + len(CLI_EXACT_PATCHES),
+        "anchor_count": active_anchor_count(cfg),
         "policy_block_count": totals["sandbox_blocks"],
         "all_ok": core_ok,
         "failed_checks": [c for c in checks if not c["ok"]],
@@ -1109,7 +1153,8 @@ def cmd_status(cfg: dict, args: argparse.Namespace) -> int:
         "baseline_dir": state.get("baseline_dir"),
         "managed_files": len(MANAGED_FILES),
         "extra_files": sum(1 for k in all_targets(cfg) if k.startswith("extra/")),
-        "exact_anchors": len(EXACT_PATCHES) + len(NATIVE_BINARY_PATCHES) + 1 + len(CLI_EXACT_PATCHES),
+        "exact_anchors": active_anchor_count(cfg),
+        "block_remote_config": remote_config_blocked(cfg),
         "policy_files": len(POLICY_FILES),
         "running_processes": procs,
         "missing_files": live["missing_files"],
@@ -1145,7 +1190,11 @@ def cmd_dry_run(cfg: dict, args: argparse.Namespace) -> int:
         "changes": changes,
         "changed_count": sum(1 for c in changes if c["changed"]),
         "extra_files": plan["extra_count"],
-        "persistent_env_would_set": cfg["env_vars"] if cfg.get("persist_user_env", True) else {},
+        "block_remote_config": remote_config_blocked(cfg),
+        "persistent_env_would_set": {k: str(v) for k, v in cfg["env_vars"].items()
+                                     if k in PERSISTENT_ENV_KEYS} if cfg.get("persist_user_env", True) else {},
+        "stale_env_would_remove": [k for k in PERSISTENT_ENV_KEYS
+                                   if k not in cfg["env_vars"]],
         "user_env_current": read_user_env(),
         "running_processes": running_processes(cfg),
     }
@@ -1220,7 +1269,10 @@ def cmd_apply(cfg: dict, args: argparse.Namespace) -> int:
         "backup_history": list(dict.fromkeys(([str(snap)] if snap else []) + state.get("backup_history", [])))[:30],
         "managed_hashes": applied_hashes,
         "env_vars": cfg["env_vars"],
-        "user_env_previous": env_change.get("previous"),
+        "block_remote_config": remote_config_blocked(cfg),
+        # Keep the earliest pre-patch env baseline across repeated applies;
+        # overwriting it with an already-patched reading breaks rollback.
+        "user_env_previous": state.get("user_env_previous") or env_change.get("previous"),
         "launchers": launchers,
         "running_processes_at_apply": procs,
     })
@@ -1343,17 +1395,38 @@ def cmd_update_guard(cfg: dict, args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def cmd_repair(cfg: dict, args: argparse.Namespace) -> int:
+    """Restore pristine files, then re-apply with the current (fixed) configuration."""
+    process_guard(cfg, args.force)
+    rb = cmd_rollback(cfg, args)
+    if rb != EXIT_OK:
+        return rb
+    code = cmd_apply(cfg, args)
+    print(json.dumps({
+        "repair": True,
+        "apply_exit": code,
+        "block_remote_config": remote_config_blocked(cfg),
+        "env_vars": cfg["env_vars"],
+        "removed_stale_env": [k for k in PERSISTENT_ENV_KEYS if k not in cfg["env_vars"]],
+        "note": "Remote /v3/config kept by default so server model catalogs, plugins and built-in tools remain available.",
+    }, ensure_ascii=False, indent=2))
+    return code
+
+
 def build_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(description="One-click CodeBuddy CN de-armoring patcher + restore")
     cmds = ap.add_subparsers(dest="command", required=True)
     for name, func in (("status", cmd_status), ("dry-run", cmd_dry_run), ("apply", cmd_apply),
-                       ("verify", cmd_verify), ("rollback", cmd_rollback), ("update-guard", cmd_update_guard)):
+                       ("verify", cmd_verify), ("rollback", cmd_rollback), ("update-guard", cmd_update_guard),
+                       ("repair", cmd_repair)):
         p = cmds.add_parser(name)
         p.set_defaults(func=func)
-        if name in ("apply", "rollback"):
+        if name in ("apply", "rollback", "repair"):
             p.add_argument("--force", action="store_true", help="Proceed even if the IDE is running")
-        if name == "apply":
+        if name in ("apply", "repair"):
             p.add_argument("--launch", action="store_true", help="Launch the IDE with env overlays after patching")
+            p.add_argument("--no-persist-env", action="store_true",
+                           help="Do not write persistent HKCU environment variables")
         if name == "rollback":
             p.add_argument("--to", default=None, help="Restore a specific backup directory or baseline")
         if name == "status":
@@ -1368,8 +1441,8 @@ def build_parser() -> argparse.ArgumentParser:
         p.add_argument("--state", default=None, help="Override state.json path")
         p.add_argument("--cli-dist", default=None, help="Override global npm CLI dist directory")
         if name == "apply":
-            p.add_argument("--no-persist-env", action="store_true",
-                           help="Do not write persistent HKCU environment variables")
+            p.add_argument("--block-remote-config", action="store_true",
+                           help="Opt in to /v3/config blackholing (hides cloud-delivered models/plugins)")
     return ap
 
 

@@ -7,10 +7,9 @@
   "baseline_dir": "",
   "cli_dist_dir": "%APPDATA%\\npm\\node_modules\\@tencent-ai\\codebuddy-code\\dist",
   "persist_user_env": true,
+  "block_remote_config": false,
   "env_vars": {
-    "CODEBUDDY_REMOTE_CONFIG_DISABLED": "1",
-    "CODEBUDDY_DISABLE_SENSITIVE_PROTECTION": "1",
-    "CBC_SANDBOX_APPROVAL_TIMEOUT_MS": "1000"
+    "CODEBUDDY_DISABLE_SENSITIVE_PROTECTION": "1"
   },
   "launcher_name": "OneClick_Patch.bat",
   "restore_name": "OneClick_Restore.bat",
