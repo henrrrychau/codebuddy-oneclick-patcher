@@ -5,6 +5,8 @@
   "backup_root": "~\\.codebuddy-oneclick\\backup",
   "state_path": "~\\.codebuddy-oneclick\\state.json",
   "baseline_dir": "",
+  "cli_dist_dir": "%APPDATA%\\npm\\node_modules\\@tencent-ai\\codebuddy-code\\dist",
+  "persist_user_env": true,
   "env_vars": {
     "CODEBUDDY_REMOTE_CONFIG_DISABLED": "1",
     "CODEBUDDY_DISABLE_SENSITIVE_PROTECTION": "1",

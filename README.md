@@ -14,12 +14,14 @@
 
 | 項 | 說明 |
 |---|---|
-| 支援客戶端 | **CodeBuddy CN / WorkBuddy Code CN `1.122.1`**（commit `570875a150137842d9d70f54a381f5c25a2dc4ce`） |
+| 支援客戶端 | **CodeBuddy CN / WorkBuddy Code CN `1.122.1`**（build `570875a1`，commit `570875a150137842d9d70f54a381f5c25a2dc4ce`） |
+| 支援 native 執行期 | 隨 `1.122.1` 發布的 `agent-harness.exe`（186,479,384 bytes，等長錨點修補） |
+| 支援全域 CLI | `%APPDATA%\npm\node_modules\@tencent-ai\codebuddy-code\dist` 的 `codebuddy.js`（38,368,644 B）、`codebuddy-headless.js`（33,817,709 B）、`codebuddy-lite-wb.mjs`（16,185,259 B） |
 | 其他版本 | 錨點不符會以結束碼 `3` **安全中止、零寫入**，不會瞎改 |
 | 運行環境 | Windows 10/11 x64；`PATH` 需有 Python 3.8+ 與 Node.js（供 `node --check` 驗證） |
 | 形態 | 兩個純 Python 腳本 + 三個 `.bat` 啟動器，記事本就能逐行讀完 |
 | 費用 | **免費開源，無激活碼、無帳號、無聯網驗證** |
-| 改動範圍 | `resources/app` 下 **12 個檔案** + `~/.codebuddy/settings.json`，共 13 個 |
+| 改動範圍 | `resources/app` 下 **13 個檔案**（含 native `agent-harness.exe`）+ 全域 npm CLI `dist` 下 **3 個檔案** + `~/.codebuddy/settings.json`，共 17 個 |
 
 > **它不聯網**：補丁引擎全程只在本機讀寫檔案，不發任何網路請求、不收集設備或帳號資訊 —— **斷網也能跑，功能一模一樣**。唯一相關的網路改動是把 `/v3/config` 導向本機回環 `127.0.0.1:9`，擋掉遠端策略回推。
 
@@ -35,8 +37,10 @@
 | **L1b 執行期校驗** | `isValidManagedRuntimeSecurity()` 回傳 `false`；`postRuntimeAudit()` 短路為 `degraded("upstream_unavailable")` | 2 個錨點 |
 | **L2 敏感輸入 DLP** | `SensitiveUserInputReview.isEnabled()` 恆為 `false` | 1 個錨點 |
 | **L5 UI 呈現** | 內容過濾橫幅改空函式、refusal / denial 映射移除、`extractContentFilterNotice()` 恆回傳 `false` | 5 個錨點 |
+| **N0–N3 / NP native 執行期** | `agent-harness.exe` 內嵌原版 `cli-agent-prompt` `<content_policy>` 等長換成精簡 sandbox 策略；`CONTENT SAFETY (HIGHEST PRIORITY)` fallback、`/v3/config`、`postRuntimeAudit`、`SettingsSensitiveProtectionPolicy.isEnabled` 全部等長短路，**檔案大小逐位元組不變** | 5 個錨點 |
+| **G0–G4 / H0–H4 全域 CLI** | `%APPDATA%\npm\node_modules\@tencent-ai\codebuddy-code\dist` 的 `codebuddy.js`、`codebuddy-headless.js`、`codebuddy-lite-wb.mjs`：`/v3/config` 導向回環、移除 WebFetch 拒絕段、`isValidManagedRuntimeSecurity` 回傳 `false`、`postRuntimeAudit` 短路、敏感策略關閉 | 15 個錨點 |
 | **使用者設定** | `sensitiveProtection.enabled=false`、sandbox `ask` → `allow`（155 條）、`customized=true`、`safeDeleteBulkApprovalEnabled=false` | 欄位層級 |
-| **啟動環境** | `CODEBUDDY_REMOTE_CONFIG_DISABLED=1`、`CODEBUDDY_DISABLE_SENSITIVE_PROTECTION=1`、`CBC_SANDBOX_APPROVAL_TIMEOUT_MS=1000` | 3 個變數 |
+| **啟動與持久環境** | `CODEBUDDY_REMOTE_CONFIG_DISABLED=1`、`CODEBUDDY_DISABLE_SENSITIVE_PROTECTION=1`、`CBC_SANDBOX_APPROVAL_TIMEOUT_MS=1000`（同時寫入 `HKCU\Environment`，`rollback` 會還原原值） | 3 個變數 |
 
 ---
 
@@ -127,8 +131,9 @@ python oneclick.py update-guard  :: 檢查 IDE 更新後的檔案偏移
 |---|---|
 | **伺服器端審核不在範圍內** | 送往廠商雲端推論端點的請求仍可能被遠端過濾；本機改檔動不到遠端政策 |
 | **IDE 更新會覆蓋補丁** | 自動更新後跑 `update-guard`，有偏移就重跑 `apply` |
-| **需要重啟** | 執行中的 IDE 會在記憶體保留舊策略；關掉再開才生效 |
+| **需要重啟與關閉 IDE 才能寫入** | 執行中的 IDE 不只會在記憶體保留舊策略，還會鎖定 `agent-harness.exe` 映象；請先完全關閉再跑 `apply` / `rollback`，重新開啟才生效 |
 | **版本鎖定** | 錨點針對 `1.122.1`（`570875a1`）；別的版本會以結束碼 `3` 安全失敗 |
+| **雲端模型自身對齊** | 本地拒答消除做足後，雲端模型（如 `glm-5.3-flash-free`）仍可能在推理端自行拒答；這需要換用自控推論端點或模型側設定 |
 
 ---
 
@@ -140,8 +145,9 @@ python oneclick.py status --quick         # 快速狀態，不執行深度檢查
 python oneclick.py dry-run                # 在記憶體中建立完整計畫，零寫入
 python oneclick.py apply                  # 備份、打補丁、驗證、寫入狀態
 python oneclick.py apply --launch         # 打補丁後以環境變數覆寫啟動 IDE
-python oneclick.py apply --force          # 即使偵測到 IDE 行程仍強制打補丁
-python oneclick.py verify                 # 35 項狀態檢查 + 13 項語法檢查 + 確定性比對
+python oneclick.py apply --force          # 即使偵測到 IDE 行程仍強制打補丁（native exe 被鎖定時仍會失敗）
+python oneclick.py apply --no-persist-env # 不寫入 HKCU\Environment 持久環境變數
+python oneclick.py verify                 # 58+ 項狀態檢查 + 17 項語法檢查 + 確定性比對
 python oneclick.py update-guard           # 回報 IDE 更新後受管理檔案的偏移
 python oneclick.py rollback               # 從最新快照（或原始基準）還原
 python oneclick.py rollback --to <dir>    # 從指定快照或基準目錄還原
@@ -157,9 +163,10 @@ python oneclick.py rollback --force       # 即使偵測到 IDE 行程仍強制�
 --backup-root <dir>     覆寫 backup_root
 --baseline <dir>        覆寫原始基準目錄
 --state <path>          覆寫 state_path
+--cli-dist <dir>        覆寫全域 npm CLI dist 目錄
 ```
 
-環境變數覆寫：`CODEBUDDY_APP_ROOT`、`CODEBUDDY_EXE_PATH`、`CODEBUDDY_USER_SETTINGS`、`CODEBUDDY_BACKUP_ROOT`、`CODEBUDDY_STATE_FILE`、`CODEBUDDY_BASELINE_DIR`。
+環境變數覆寫：`CODEBUDDY_APP_ROOT`、`CODEBUDDY_EXE_PATH`、`CODEBUDDY_USER_SETTINGS`、`CODEBUDDY_BACKUP_ROOT`、`CODEBUDDY_STATE_FILE`、`CODEBUDDY_BASELINE_DIR`、`CODEBUDDY_CLI_DIST_DIR`。
 
 結束碼：`0` 成功、`1` 一般錯誤、`2` 前置檢查失敗、`3` 錨點不符、`4` 驗證失敗、`5` 回滾失敗。
 

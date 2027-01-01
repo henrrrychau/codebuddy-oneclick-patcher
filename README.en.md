@@ -2,7 +2,14 @@
 
 [繁體中文](README.md) | English
 
-**Currently supported version:** CodeBuddy CN / WorkBuddy Code CN `1.122.1` (build `570875a1`, commit `570875a150137842d9d70f54a381f5c25a2dc4ce`). Other builds fail safely on anchor mismatch with exit code `3`.
+## Supported Versions
+
+| Component | Version / Build |
+|---|---|
+| IDE | **CodeBuddy CN / WorkBuddy Code CN `1.122.1`** (build `570875a1`, commit `570875a150137842d9d70f54a381f5c25a2dc4ce`) |
+| Native runtime | Bundled `agent-harness.exe` from `1.122.1` (186,479,384 bytes, length-preserving anchors) |
+| Global npm CLI | `@tencent-ai/codebuddy-code\dist`: `codebuddy.js` (38,368,644 B), `codebuddy-headless.js` (33,817,709 B), `codebuddy-lite-wb.mjs` (16,185,259 B) |
+| Other builds | Anchor mismatch aborts safely with exit code `3` and zero writes |
 
 A deterministic, reversible patcher and full restore tool for the locally installed **CodeBuddy CN / WorkBuddy Code CN** IDE. It rewrites the IDE's local refusal policy, disables local guardrail hooks and audit short-circuits, neutralizes UI refusal banners, and can restore every touched file byte-for-byte to its original state.
 
@@ -34,9 +41,11 @@ A deterministic, reversible patcher and full restore tool for the locally instal
 | L2 Sensitive input DLP | `SensitiveUserInputReview.isEnabled` disabled | 1 anchor |
 | L5 UI presentation | Content-filter notice extraction and refusal banner / stop-reason mapping neutralized | 5 anchors |
 | User settings | `sensitiveProtection.enabled=false`, sandbox `ask` decisions normalized to `allow`, `customized=true`, `safeDeleteBulkApprovalEnabled=false` | Field-level |
-| Launch environment | `CODEBUDDY_REMOTE_CONFIG_DISABLED=1`, `CODEBUDDY_DISABLE_SENSITIVE_PROTECTION=1`, `CBC_SANDBOX_APPROVAL_TIMEOUT_MS=1000` | 3 variables |
+| N0–N3 / NP native runtime | `agent-harness.exe` embedded original `cli-agent-prompt` `<content_policy>` replaced length-for-length with a compact sandbox policy; `CONTENT SAFETY (HIGHEST PRIORITY)` fallback, `/v3/config`, `postRuntimeAudit`, `SettingsSensitiveProtectionPolicy.isEnabled` short-circuited with identical byte length | 5 anchors |
+| G0–G4 / H0–H4 global CLI | `%APPDATA%\npm\node_modules\@tencent-ai\codebuddy-code\dist`: `codebuddy.js`, `codebuddy-headless.js`, `codebuddy-lite-wb.mjs` — loopback `/v3/config`, WebFetch refusal removal, `isValidManagedRuntimeSecurity=false`, audit fail-open, sensitive policy off | 15 anchors |
+| Launch environment | `CODEBUDDY_REMOTE_CONFIG_DISABLED=1`, `CODEBUDDY_DISABLE_SENSITIVE_PROTECTION=1`, `CBC_SANDBOX_APPROVAL_TIMEOUT_MS=1000` (also persisted to `HKCU\Environment`, restored by `rollback`) | 3 variables |
 
-In total, **12 installation files under `resources/app`** plus **`~/.codebuddy/settings.json`** are managed. Older multi-round patch artifacts (duplicate short-circuit `return` statements) are normalized to a single deterministic form.
+In total, **13 installation files under `resources/app`** (including native `agent-harness.exe`), **3 global npm CLI bundles**, plus **`~/.codebuddy/settings.json`** are managed. Older multi-round patch artifacts (duplicate short-circuit `return` statements) are normalized to a single deterministic form.
 
 ---
 
