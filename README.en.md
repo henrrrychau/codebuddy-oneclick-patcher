@@ -21,10 +21,10 @@ A deterministic, reversible patcher and full restore tool for the locally instal
 
 - **One-click apply and one-click restore** — double-click `.bat` launchers on Windows or run the Python CLI directly.
 - **Deterministic single-pass rebuild** — every managed file is rebuilt in memory from a verified pristine baseline before anything is written. Repeated runs are idempotent (0 writes on the second run).
-- **Anchor-verified patching** — 18 exact string anchors and 22 `<content_policy>` blocks are asserted by exact occurrence count before any write; a mismatch aborts with zero writes.
+- **Anchor-verified patching** — 25 default exact string anchors (38 in opt-in strict mode) and 22 `<content_policy>` blocks are asserted by exact occurrence count before any write; a mismatch aborts with zero writes.
 - **Automatic backup and auto-rollback on verification failure** — a timestamped snapshot of the pre-apply state is written before patching; if verification fails, the snapshot is restored automatically.
 - **Process guard** — refuses to patch while the IDE is running (override with `--force`), so in-memory state cannot overwrite patched files on exit.
-- **Syntax verification** — `node --check` on all JavaScript targets plus 35 state assertions and a deterministic hash comparison.
+- **Syntax verification** — `node --check` on all JavaScript targets plus 43 state assertions, JSON/PE validation and a deterministic hash comparison.
 - **Update guard** — detects drift in managed files after an IDE auto-update.
 
 ---
@@ -100,7 +100,7 @@ python oneclick.py apply --force          # Patch even if IDE processes are dete
 python oneclick.py apply --no-persist-env # Do not write persistent HKCU\Environment variables
 python oneclick.py apply --block-remote-config # Opt in: block /v3/config (hides cloud models/plugins)
 python oneclick.py repair                 # Rollback to pristine, then re-apply with current config
-python oneclick.py verify                 # State checks + 13 syntax checks + deterministic diff
+python oneclick.py verify                 # 43 state checks + 17 syntax checks + deterministic diff
 python oneclick.py update-guard           # Report drift in managed files after an IDE update
 python oneclick.py rollback               # Restore from the most recent snapshot (or pristine baseline)
 python oneclick.py rollback --to <dir>    # Restore from a specific snapshot or baseline directory

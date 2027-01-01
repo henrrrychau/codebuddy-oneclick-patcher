@@ -877,6 +877,11 @@ def user_env_apply(cfg: dict) -> dict:
             "removed_stale": stale, "inherited_stale_in_process": inherited_stale}
 
 
+def sanitized_env_previous(previous: dict[str, str | None] | None) -> dict[str, str | None]:
+    """Never replay legacy vars left by older patch versions into HKCU\\Environment."""
+    return {k: (None if k in LEGACY_ENV_KEYS else v) for k, v in (previous or {}).items()}
+
+
 def user_env_restore(previous: dict[str, str | None] | None) -> dict:
     if not previous or os.name != "nt":
         return {"restored": False}
@@ -1083,8 +1088,7 @@ def restore_snapshot(cfg: dict, source: Path | BaselineSource, live: dict) -> li
     for key, (fp, _) in targets.items():
         src = source / key
         if not src.is_file() and key.startswith("app/"):
-            alt = source / ("app" if (source / "app").is_dir() else source) / key[4:]
-            src = alt
+            src = (source / "app" / key[4:]) if (source / "app").is_dir() else (source / key[4:])
         if src.is_file():
             atomic_write(fp, src.read_bytes())
             restored.append(key)
@@ -1172,6 +1176,8 @@ def launch_ide(cfg: dict, live: dict) -> dict:
 def cmd_status(cfg: dict, args: argparse.Namespace) -> int:
     live = discover(cfg, require_settings=False)
     state = load_state(cfg)
+    if state.get("block_remote_config"):
+        cfg["block_remote_config"] = True
     procs = running_processes(cfg)
     out = {
         "product": live["product"],
@@ -1259,7 +1265,7 @@ def cmd_apply(cfg: dict, args: argparse.Namespace) -> int:
         if not ver["all_ok"]:
             if snap is not None:
                 restore_snapshot(cfg, snap, live)
-            user_env_restore(env_change.get("previous"))
+            user_env_restore(sanitized_env_previous(env_change.get("previous")))
             report = {"applied": False, "auto_rolled_back": snap is not None,
                       "backup_dir": str(snap) if snap else None, "verification": ver}
             REPORT_PATH.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -1269,7 +1275,7 @@ def cmd_apply(cfg: dict, args: argparse.Namespace) -> int:
         try:
             if snap is not None:
                 restore_snapshot(cfg, snap, live)
-            user_env_restore(env_change.get("previous"))
+            user_env_restore(sanitized_env_previous(env_change.get("previous")))
         except Exception:
             pass
         print(json.dumps({"applied": False, "auto_rolled_back": snap is not None, "error": str(ex)},
@@ -1348,6 +1354,8 @@ def cmd_apply(cfg: dict, args: argparse.Namespace) -> int:
 
 
 def cmd_verify(cfg: dict, args: argparse.Namespace) -> int:
+    if load_state(cfg).get("block_remote_config"):
+        cfg["block_remote_config"] = True
     ver = verify_state(cfg, check_determinism=not args.no_determinism)
     print(json.dumps(ver, ensure_ascii=False, indent=2))
     return EXIT_OK if ver["all_ok"] else EXIT_VERIFY
@@ -1358,8 +1366,9 @@ def cmd_rollback(cfg: dict, args: argparse.Namespace) -> int:
     process_guard(cfg, args.force)
     state = load_state(cfg)
     source: Path | BaselineSource
-    if args.to:
-        source = Path(args.to)
+    to_arg = getattr(args, "to", None)
+    if to_arg:
+        source = Path(to_arg)
     elif state.get("last_backup_dir") and Path(state["last_backup_dir"]).exists():
         source = Path(state["last_backup_dir"])
     else:
@@ -1379,9 +1388,7 @@ def cmd_rollback(cfg: dict, args: argparse.Namespace) -> int:
     # Legacy vars from older patch versions are pollution, not the user's original
     # environment: restoring them re-disables remote config and hides cloud models.
     raw_previous = state.get("user_env_previous") or {}
-    clean_previous = {k: (None if k in LEGACY_ENV_KEYS else v)
-                      for k, v in raw_previous.items()}
-    env_restored = user_env_restore(clean_previous)
+    env_restored = user_env_restore(sanitized_env_previous(raw_previous))
     chk = pristine_check(cfg)
     syntax = [{"file": str(fp), **syntax_check(fp, live["node"])}
               for _, (fp, _) in all_targets(cfg).items() if fp.is_file()]
@@ -1437,14 +1444,32 @@ def cmd_update_guard(cfg: dict, args: argparse.Namespace) -> int:
 
 def cmd_repair(cfg: dict, args: argparse.Namespace) -> int:
     """Restore pristine files, then re-apply with the current (fixed) configuration."""
+    import contextlib
+    import io
     process_guard(cfg, args.force)
-    rb = cmd_rollback(cfg, args)
-    if rb != EXIT_OK:
-        return rb
-    code = cmd_apply(cfg, args)
+    buf = io.StringIO()
+    try:
+        with contextlib.redirect_stdout(buf):
+            rb = cmd_rollback(cfg, args)
+            code = cmd_apply(cfg, args) if rb == EXIT_OK else rb
+    except Exception:
+        if buf.getvalue():
+            print(buf.getvalue(), end="")
+        raise
+    dec = json.JSONDecoder()
+    parts, idx, text = [], 0, buf.getvalue()
+    while idx < len(text):
+        while idx < len(text) and text[idx].isspace():
+            idx += 1
+        if idx >= len(text):
+            break
+        obj, idx = dec.raw_decode(text, idx)
+        parts.append(obj)
     print(json.dumps({
         "repair": True,
         "apply_exit": code,
+        "rollback": parts[0] if parts else None,
+        "apply": parts[1] if len(parts) > 1 else None,
         "block_remote_config": remote_config_blocked(cfg),
         "env_vars": cfg["env_vars"],
         "removed_stale_env": [k for k in PERSISTENT_ENV_KEYS if k not in cfg["env_vars"]],
