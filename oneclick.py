@@ -265,6 +265,7 @@ DEFAULT_CONFIG = {
     "launcher_name": "OneClick_Patch.bat",
     "restore_name": "OneClick_Restore.bat",
     "env_launcher_name": "CodeBuddy_Dismantled.bat",
+    "silent_launcher_name": "Start_CodeBuddy.vbs",
     "process_names": ["CodeBuddy CN.exe", "CodeBuddy.exe", "CodeBuddy CN"],
 }
 
@@ -861,6 +862,9 @@ def user_env_apply(cfg: dict) -> dict:
     import winreg
     desired = {k: str(v) for k, v in cfg["env_vars"].items() if k in PERSISTENT_ENV_KEYS}
     stale = [k for k in PERSISTENT_ENV_KEYS if k not in desired]
+    inherited_stale = [k for k in stale if k in os.environ]
+    for k in stale:
+        os.environ.pop(k, None)
     with winreg.CreateKey(winreg.HKEY_CURRENT_USER, "Environment") as k:
         for key, val in desired.items():
             winreg.SetValueEx(k, key, 0, winreg.REG_SZ, val)
@@ -870,7 +874,8 @@ def user_env_apply(cfg: dict) -> dict:
             except OSError:
                 pass
     _broadcast_env_change()
-    return {"applied": True, "previous": previous, "values": desired, "removed_stale": stale}
+    return {"applied": True, "previous": previous, "values": desired,
+            "removed_stale": stale, "inherited_stale_in_process": inherited_stale}
 
 
 def user_env_restore(previous: dict[str, str | None] | None) -> dict:
@@ -1097,13 +1102,36 @@ def make_bat(path: Path, lines: list[str]) -> None:
     path.write_bytes(content.encode("ascii"))
 
 
+def stale_env_keys(cfg: dict) -> list[str]:
+    """Persistent-env keys that the active config no longer wants set."""
+    desired = set(cfg["env_vars"])
+    return [k for k in PERSISTENT_ENV_KEYS if k not in desired]
+
+
+def clean_inherited_env(env: dict, cfg: dict) -> tuple[dict, list[str]]:
+    """Strip legacy/stale env keys inherited from the parent (e.g. Explorer).
+
+    Changing HKCU\\Environment does NOT update the environment block of already
+    running processes. A batch launched from Explorer still inherits the old
+    CODEBUDDY_REMOTE_CONFIG_DISABLED / CBC_SANDBOX_APPROVAL_TIMEOUT_MS values
+    from login time, so any spawned IDE must have them removed explicitly.
+    """
+    stale = stale_env_keys(cfg)
+    for k in stale:
+        env.pop(k, None)
+    env.update(cfg["env_vars"])
+    return env, stale
+
+
 def write_launchers(cfg: dict, live: dict) -> dict:
     exe = str(live["ide_exe"])
+    clear_lines = [f'set "{k}="' for k in stale_env_keys(cfg)]
     env_lines = [f'set "{k}={v}"' for k, v in cfg["env_vars"].items()]
     patch_bat = TOOLKIT / cfg["launcher_name"]
     make_bat(patch_bat, [
         "@echo off",
         "chcp 65001 >nul",
+        *clear_lines,
         'python "%~dp0oneclick.py" apply --launch',
         "if errorlevel 1 pause",
     ])
@@ -1117,23 +1145,37 @@ def write_launchers(cfg: dict, live: dict) -> dict:
     env_bat = TOOLKIT / cfg["env_launcher_name"]
     make_bat(env_bat, [
         "@echo off",
+        *clear_lines,
         *env_lines,
         'start "" "%s"' % exe,
     ])
-    return {"apply": str(patch_bat), "rollback": str(restore_bat), "env_launch": str(env_bat)}
+    silent_vbs = TOOLKIT / cfg.get("silent_launcher_name", "Start_CodeBuddy.vbs")
+    vbs = "\r\n".join([
+        "' Hidden launcher: clear inherited legacy env vars via the generated batch,",
+        "' then start the IDE with no console window.",
+        "Set fso = CreateObject(\"Scripting.FileSystemObject\")",
+        "Set sh = CreateObject(\"WScript.Shell\")",
+        "bat = fso.BuildPath(fso.GetParentFolderName(WScript.ScriptFullName), \"%s\")" % cfg["env_launcher_name"],
+        "sh.Run \"\"\"\" & bat & \"\"\"\", 0, False",
+    ]) + "\r\n"
+    silent_vbs.write_bytes(vbs.encode("ascii"))
+    return {"apply": str(patch_bat), "rollback": str(restore_bat),
+            "env_launch": str(env_bat), "silent_launch": str(silent_vbs)}
 
 
 def launch_ide(cfg: dict, live: dict) -> dict:
     exe = live["ide_exe"]
     if not exe.exists():
         return {"launched": False, "reason": f"exe not found: {exe}"}
-    env = os.environ.copy()
-    env.update(cfg["env_vars"])
+    inherited = os.environ.copy()
+    env, stale_removed = clean_inherited_env(inherited.copy(), cfg)
+    actually_removed = [k for k in stale_removed if k in inherited and k not in env]
     try:
         flags = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0) if os.name == "nt" else 0
         p = subprocess.Popen([str(exe)], env=env, cwd=str(exe.parent),
                              creationflags=flags, close_fds=True)
-        return {"launched": True, "pid": p.pid, "env": cfg["env_vars"]}
+        return {"launched": True, "pid": p.pid, "env": cfg["env_vars"],
+                "inherited_stale_removed": actually_removed}
     except Exception as ex:
         return {"launched": False, "reason": str(ex)}
 
@@ -1281,6 +1323,7 @@ def cmd_apply(cfg: dict, args: argparse.Namespace) -> int:
     save_state(cfg, state)
 
     launch_info = launch_ide(cfg, live) if args.launch else {"launched": False, "reason": "not requested"}
+    launch_info["inherited_stale_in_process"] = env_change.get("inherited_stale_in_process", [])
     report = {
         "applied": True,
         "product": live["product"],
@@ -1357,8 +1400,12 @@ def cmd_rollback(cfg: dict, args: argparse.Namespace) -> int:
                             + json.dumps({"issues": chk["issues"], "syntax_errors": [x for x in syntax if not x["ok"]]},
                                          ensure_ascii=False))
 
+    prev_env = state.get("user_env_previous") or {}
+    legacy_restored = [k for k in stale_env_keys(cfg)
+                       if prev_env.get(k) is not None and env_restored.get("restored")]
     entry = {"action": "rollback", "timestamp": dt.datetime.now().isoformat(timespec="seconds"),
-             "source": src_label, "files_restored": len(restored), "user_env": env_restored, "ok": ok}
+             "source": src_label, "files_restored": len(restored), "user_env": env_restored,
+             "legacy_env_restored": legacy_restored, "ok": ok}
     state["status"] = "ROLLED_BACK"
     state["last_rollback_at"] = entry["timestamp"]
     state["rollback_source"] = src_label

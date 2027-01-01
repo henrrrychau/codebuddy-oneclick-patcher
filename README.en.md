@@ -78,6 +78,12 @@ OneClick_Restore.bat
 
    Equivalent to `python oneclick.py rollback`.
 
+### Daily launch (no console window, no re-patching)
+
+Both the file patches and `CODEBUDDY_DISABLE_SENSITIVE_PROTECTION=1` are persistent — you do **not** need to re-run `OneClick_Patch.bat` to start the IDE. Double-click **`Start_CodeBuddy.vbs`** (or create a desktop/taskbar shortcut to it): it silently clears legacy environment variables inherited from `Explorer`, then starts the IDE with **no console window** and exits immediately.
+
+> **Why clear inherited env?** Updating `HKCU\Environment` does not refresh the environment block of already-running processes such as `Explorer`. After logging in under an older patch version, `Explorer` keeps passing `CODEBUDDY_REMOTE_CONFIG_DISABLED=1` and `CBC_SANDBOX_APPROVAL_TIMEOUT_MS=1000` to newly launched apps, hiding server-delivered models (e.g. `hy4.1-flash`) and causing tool-call timeouts even when the registry and patched files are clean. To make direct double-clicks of `CodeBuddy CN.exe` clean too, restart `Explorer` or sign out and back in once.
+
 All `.bat` launchers resolve `oneclick.py` relative to their own directory (`%~dp0`), so the folder can be moved or cloned anywhere.
 
 ---
@@ -91,7 +97,10 @@ python oneclick.py dry-run                # Build the full in-memory plan, zero 
 python oneclick.py apply                  # Backup, patch, verify, write state
 python oneclick.py apply --launch         # Patch, then launch the IDE with env overlays
 python oneclick.py apply --force          # Patch even if IDE processes are detected
-python oneclick.py verify                 # 35 state checks + 13 syntax checks + deterministic diff
+python oneclick.py apply --no-persist-env # Do not write persistent HKCU\Environment variables
+python oneclick.py apply --block-remote-config # Opt in: block /v3/config (hides cloud models/plugins)
+python oneclick.py repair                 # Rollback to pristine, then re-apply with current config
+python oneclick.py verify                 # State checks + 13 syntax checks + deterministic diff
 python oneclick.py update-guard           # Report drift in managed files after an IDE update
 python oneclick.py rollback               # Restore from the most recent snapshot (or pristine baseline)
 python oneclick.py rollback --to <dir>    # Restore from a specific snapshot or baseline directory
