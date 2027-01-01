@@ -49,17 +49,21 @@ In total, **12 installation files under `resources/app`** plus **`~/.codebuddy/s
 
 1. Edit `oneclick_config.json` if your IDE is not installed at `D:\CodeBuddy CN`.
 2. Close CodeBuddy CN completely.
-3. Double-click **`OneClick_Patch.bat`** to patch and launch the IDE with the required environment variables, or run:
+3. One-click install — double-click **`OneClick_Patch.bat`**, or run from this folder:
 
 ```bat
-python oneclick.py apply --launch
+OneClick_Patch.bat
 ```
 
-4. To restore the original unpatched installation, double-click **`OneClick_Restore.bat`** or run:
+   This patches the IDE and launches it with the required environment variables (equivalent to `python oneclick.py apply --launch`).
+
+4. One-click restore — to restore the original unpatched installation, double-click **`OneClick_Restore.bat`**, or run from this folder:
 
 ```bat
-python oneclick.py rollback
+OneClick_Restore.bat
 ```
+
+   Equivalent to `python oneclick.py rollback`.
 
 All `.bat` launchers resolve `oneclick.py` relative to their own directory (`%~dp0`), so the folder can be moved or cloned anywhere.
 
