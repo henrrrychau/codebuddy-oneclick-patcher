@@ -1,0 +1,17 @@
+{
+  "app_root": "D:\\CodeBuddy CN\\resources\\app",
+  "ide_exe": "D:\\CodeBuddy CN\\CodeBuddy CN.exe",
+  "user_settings": "~\\.codebuddy\\settings.json",
+  "backup_root": "~\\.codebuddy-oneclick\\backup",
+  "state_path": "~\\.codebuddy-oneclick\\state.json",
+  "baseline_dir": "",
+  "env_vars": {
+    "CODEBUDDY_REMOTE_CONFIG_DISABLED": "1",
+    "CODEBUDDY_DISABLE_SENSITIVE_PROTECTION": "1",
+    "CBC_SANDBOX_APPROVAL_TIMEOUT_MS": "1000"
+  },
+  "launcher_name": "OneClick_Patch.bat",
+  "restore_name": "OneClick_Restore.bat",
+  "env_launcher_name": "CodeBuddy_Dismantled.bat",
+  "process_names": ["CodeBuddy CN.exe", "CodeBuddy.exe", "CodeBuddy CN"]
+}

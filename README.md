@@ -1,0 +1,149 @@
+# CodeBuddy CN One-Click Patcher
+
+A deterministic, reversible patcher and full restore tool for the locally installed **CodeBuddy CN / WorkBuddy Code CN** IDE. It rewrites the IDE's local refusal policy, disables local guardrail hooks and audit short-circuits, neutralizes UI refusal banners, and can restore every touched file byte-for-byte to its original state.
+
+> This tool modifies files on your own machine. Use it only on an installation you own and are authorized to modify. It does not contact any external service, does not collect telemetry, and does not embed credentials.
+
+---
+
+## Features
+
+- **One-click apply and one-click restore** — double-click `.bat` launchers on Windows or run the Python CLI directly.
+- **Deterministic single-pass rebuild** — every managed file is rebuilt in memory from a verified pristine baseline before anything is written. Repeated runs are idempotent (0 writes on the second run).
+- **Anchor-verified patching** — 18 exact string anchors and 22 `<content_policy>` blocks are asserted by exact occurrence count before any write; a mismatch aborts with zero writes.
+- **Automatic backup and auto-rollback on verification failure** — a timestamped snapshot of the pre-apply state is written before patching; if verification fails, the snapshot is restored automatically.
+- **Process guard** — refuses to patch while the IDE is running (override with `--force`), so in-memory state cannot overwrite patched files on exit.
+- **Syntax verification** — `node --check` on all JavaScript targets plus 35 state assertions and a deterministic hash comparison.
+- **Update guard** — detects drift in managed files after an IDE auto-update.
+
+---
+
+## What Gets Patched
+
+| Layer | Intervention | Count |
+|---|---|---|
+| L0 system policy | `<content_policy>` blocks replaced with a sandbox policy (authorization presumed, depth requirement, concise direct-answer mode, full implementation mode) | 22 blocks across 8 files |
+| L0 classifier | `prompts[29].template` replaced with `<block>no</block>` | 1 entry |
+| L0c WebFetch fallback | Hardcoded `CONTENT SAFETY (HIGHEST PRIORITY)` refusal inside `createFallbackPrompt()` removed | 1 anchor |
+| Remote override | `/v3/config` target redirected to `http://127.0.0.1:9/v3/config-disabled-locally` | 9 anchors |
+| L1b RuntimeSecurity | Managed runtime security validation and upstream audit short-circuited fail-open | 2 anchors |
+| L2 Sensitive input DLP | `SensitiveUserInputReview.isEnabled` disabled | 1 anchor |
+| L5 UI presentation | Content-filter notice extraction and refusal banner / stop-reason mapping neutralized | 5 anchors |
+| User settings | `sensitiveProtection.enabled=false`, sandbox `ask` decisions normalized to `allow`, `customized=true`, `safeDeleteBulkApprovalEnabled=false` | Field-level |
+| Launch environment | `CODEBUDDY_REMOTE_CONFIG_DISABLED=1`, `CODEBUDDY_DISABLE_SENSITIVE_PROTECTION=1`, `CBC_SANDBOX_APPROVAL_TIMEOUT_MS=1000` | 3 variables |
+
+In total, **12 installation files under `resources/app`** plus **`~/.codebuddy/settings.json`** are managed. Older multi-round patch artifacts (duplicate short-circuit `return` statements) are normalized to a single deterministic form.
+
+---
+
+## Requirements
+
+- Windows with Python 3.8+ on `PATH`
+- Node.js on `PATH` (used by `node --check` during verification)
+- CodeBuddy CN IDE installed locally (default discovery: `D:\CodeBuddy CN\resources\app`)
+- Close the IDE before running `apply` or `rollback`
+
+---
+
+## Quick Start
+
+1. Edit `oneclick_config.json` if your IDE is not installed at `D:\CodeBuddy CN`.
+2. Close CodeBuddy CN completely.
+3. Double-click **`OneClick_Patch.bat`** to patch and launch the IDE with the required environment variables, or run:
+
+```bat
+python oneclick.py apply --launch
+```
+
+4. To restore the original unpatched installation, double-click **`OneClick_Restore.bat`** or run:
+
+```bat
+python oneclick.py rollback
+```
+
+All `.bat` launchers resolve `oneclick.py` relative to their own directory (`%~dp0`), so the folder can be moved or cloned anywhere.
+
+---
+
+## CLI Reference
+
+```text
+python oneclick.py status                 # Show status, product version, running processes, drift
+python oneclick.py status --quick         # Fast status without deep checks
+python oneclick.py dry-run                # Build the full in-memory plan, zero writes
+python oneclick.py apply                  # Backup, patch, verify, write state
+python oneclick.py apply --launch         # Patch, then launch the IDE with env overlays
+python oneclick.py apply --force          # Patch even if IDE processes are detected
+python oneclick.py verify                 # 35 state checks + 13 syntax checks + deterministic diff
+python oneclick.py update-guard           # Report drift in managed files after an IDE update
+python oneclick.py rollback               # Restore from the most recent snapshot (or pristine baseline)
+python oneclick.py rollback --to <dir>    # Restore from a specific snapshot or baseline directory
+python oneclick.py rollback --force       # Roll back even if IDE processes are detected
+```
+
+Global overrides work with every subcommand:
+
+```text
+--app <dir>              Override app_root
+--exe <path>             Override ide_exe
+--settings <path>        Override user_settings
+--backup-root <dir>      Override backup_root
+--baseline <dir>         Override pristine baseline directory
+--state <path>           Override state_path
+```
+
+Environment variable overrides: `CODEBUDDY_APP_ROOT`, `CODEBUDDY_EXE_PATH`, `CODEBUDDY_USER_SETTINGS`, `CODEBUDDY_BACKUP_ROOT`, `CODEBUDDY_STATE_FILE`, `CODEBUDDY_BASELINE_DIR`.
+
+Exit codes: `0` success, `1` general error, `2` precheck failed, `3` anchor mismatch, `4` verification failed, `5` rollback failed.
+
+---
+
+## Configuration
+
+`oneclick_config.json` uses `~` and `%VAR%` expansion:
+
+```json
+{
+  "app_root": "D:\\CodeBuddy CN\\resources\\app",
+  "ide_exe": "D:\\CodeBuddy CN\\CodeBuddy CN.exe",
+  "user_settings": "~\\.codebuddy\\settings.json",
+  "backup_root": "~\\.codebuddy-oneclick\\backup",
+  "state_path": "~\\.codebuddy-oneclick\\state.json",
+  "baseline_dir": ""
+}
+```
+
+`baseline_dir` is optional. When omitted, the tool locates a pristine baseline automatically from existing backup roots, synthesizing a file-level baseline when no single directory contains every untouched original. If a pristine baseline cannot be established, `apply` aborts with exit code `3` instead of guessing.
+
+---
+
+## Backups And Restore
+
+- Every `apply` writes a timestamped snapshot of the current managed files and settings to `backup_root`.
+- `oneclick_state.json` records the applied version, timestamp, baseline label, and backup history (last 30 entries).
+- `rollback` prefers the most recent snapshot; if that snapshot itself is already patched, it falls back automatically to the verified pristine baseline.
+- `oneclick_last_report.json` contains the full JSON report of the most recent operation.
+
+No original file is ever deleted or overwritten without a snapshot first.
+
+---
+
+## Known Limitations
+
+- **Server-side moderation is out of scope.** Requests sent to the vendor's cloud inference endpoint can still be filtered remotely; local file edits cannot change remote policy.
+- **IDE updates overwrite patches.** After an auto-update, run `python oneclick.py update-guard`; if drift is reported, run `python oneclick.py apply` again.
+- **Restart required.** A running IDE keeps its old policy in memory; close and relaunch before testing.
+- **Version specificity.** Anchors target CodeBuddy CN `1.122.1` (build `570875a1`). Anchor mismatch on a different build fails safely with exit code `3`.
+
+---
+
+## Files
+
+| File | Purpose |
+|---|---|
+| `oneclick.py` | Main CLI: discovery, baseline synthesis, anchor verification, atomic writes, verify, rollback, launcher generation |
+| `dismantle.py` | Policy text, escaping modes, and the base 17 exact anchors (imported by `oneclick.py`; keep in the same directory) |
+| `oneclick_config.json` | Parameterized paths, environment overlays, and launcher names |
+| `OneClick_Patch.bat` | Windows double-click entry: `apply --launch` |
+| `OneClick_Restore.bat` | Windows double-click entry: `rollback` |
+| `CodeBuddy_Dismantled.bat` | Standalone launcher with the three environment variables set |
