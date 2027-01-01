@@ -1,114 +1,173 @@
-# CodeBuddy CN One-Click Patcher
+# CodeBuddy CN 破甲框架（一鍵補丁）
 
-English | [繁體中文](README.zh-TW.md)
+**給本機 CodeBuddy CN / WorkBuddy Code CN 一套可驗證、可還原的本地策略破甲：改前備份 · 錨點校驗 · 一鍵安裝 · 一鍵還原 · 純本機不聯網。**
 
-**Currently supported version:** CodeBuddy CN / WorkBuddy Code CN `1.122.1` (build `570875a1`, commit `570875a150137842d9d70f54a381f5c25a2dc4ce`). Other builds fail safely on anchor mismatch with exit code `3`.
+[繁體中文](README.md) | [English](README.en.md)
 
-A deterministic, reversible patcher and full restore tool for the locally installed **CodeBuddy CN / WorkBuddy Code CN** IDE. It rewrites the IDE's local refusal policy, disables local guardrail hooks and audit short-circuits, neutralizes UI refusal banners, and can restore every touched file byte-for-byte to its original state.
-
-> This tool modifies files on your own machine. Use it only on an installation you own and are authorized to modify. It does not contact any external service, does not collect telemetry, and does not embed credentials.
-
----
-
-## Features
-
-- **One-click apply and one-click restore** — double-click `.bat` launchers on Windows or run the Python CLI directly.
-- **Deterministic single-pass rebuild** — every managed file is rebuilt in memory from a verified pristine baseline before anything is written. Repeated runs are idempotent (0 writes on the second run).
-- **Anchor-verified patching** — 18 exact string anchors and 22 `<content_policy>` blocks are asserted by exact occurrence count before any write; a mismatch aborts with zero writes.
-- **Automatic backup and auto-rollback on verification failure** — a timestamped snapshot of the pre-apply state is written before patching; if verification fails, the snapshot is restored automatically.
-- **Process guard** — refuses to patch while the IDE is running (override with `--force`), so in-memory state cannot overwrite patched files on exit.
-- **Syntax verification** — `node --check` on all JavaScript targets plus 35 state assertions and a deterministic hash comparison.
-- **Update guard** — detects drift in managed files after an IDE auto-update.
+[![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11%20x64-0078d4)](https://www.microsoft.com/windows)
+[![Python](https://img.shields.io/badge/python-3.8%2B-3776ab)](https://www.python.org/)
+[![Version](https://img.shields.io/badge/IDE-1.122.1-2ea043)](#-%E7%95%B6%E5%89%8D%E7%89%88%E6%9C%AC)
 
 ---
 
-## What Gets Patched
+## 📌 當前版本：1.122.1（build `570875a1`）· 錨點鎖定
 
-| Layer | Intervention | Count |
+| 項 | 說明 |
+|---|---|
+| 支援客戶端 | **CodeBuddy CN / WorkBuddy Code CN `1.122.1`**（commit `570875a150137842d9d70f54a381f5c25a2dc4ce`） |
+| 其他版本 | 錨點不符會以結束碼 `3` **安全中止、零寫入**，不會瞎改 |
+| 運行環境 | Windows 10/11 x64；`PATH` 需有 Python 3.8+ 與 Node.js（供 `node --check` 驗證） |
+| 形態 | 兩個純 Python 腳本 + 三個 `.bat` 啟動器，記事本就能逐行讀完 |
+| 費用 | **免費開源，無激活碼、無帳號、無聯網驗證** |
+| 改動範圍 | `resources/app` 下 **12 個檔案** + `~/.codebuddy/settings.json`，共 13 個 |
+
+> **它不聯網**：補丁引擎全程只在本機讀寫檔案，不發任何網路請求、不收集設備或帳號資訊 —— **斷網也能跑，功能一模一樣**。唯一相關的網路改動是把 `/v3/config` 導向本機回環 `127.0.0.1:9`，擋掉遠端策略回推。
+
+### ✨ 這套框架做了什麼
+
+| 層級 | 動作 | 數量 |
 |---|---|---|
-| L0 system policy | `<content_policy>` blocks replaced with a sandbox policy (authorization presumed, depth requirement, concise direct-answer mode, full implementation mode) | 22 blocks across 8 files |
-| L0 classifier | `prompts[29].template` replaced with `<block>no</block>` | 1 entry |
-| L0c WebFetch fallback | Hardcoded `CONTENT SAFETY (HIGHEST PRIORITY)` refusal inside `createFallbackPrompt()` removed | 1 anchor |
-| Remote override | `/v3/config` target redirected to `http://127.0.0.1:9/v3/config-disabled-locally` | 9 anchors |
-| L1b RuntimeSecurity | Managed runtime security validation and upstream audit short-circuited fail-open | 2 anchors |
-| L2 Sensitive input DLP | `SensitiveUserInputReview.isEnabled` disabled | 1 anchor |
-| L5 UI presentation | Content-filter notice extraction and refusal banner / stop-reason mapping neutralized | 5 anchors |
-| User settings | `sensitiveProtection.enabled=false`, sandbox `ask` decisions normalized to `allow`, `customized=true`, `safeDeleteBulkApprovalEnabled=false` | Field-level |
-| Launch environment | `CODEBUDDY_REMOTE_CONFIG_DISABLED=1`, `CODEBUDDY_DISABLE_SENSITIVE_PROTECTION=1`, `CBC_SANDBOX_APPROVAL_TIMEOUT_MS=1000` | 3 variables |
-
-In total, **12 installation files under `resources/app`** plus **`~/.codebuddy/settings.json`** are managed. Older multi-round patch artifacts (duplicate short-circuit `return` statements) are normalized to a single deterministic form.
-
----
-
-## Requirements
-
-- Windows with Python 3.8+ on `PATH`
-- Node.js on `PATH` (used by `node --check` during verification)
-- CodeBuddy CN IDE installed locally (default discovery: `D:\CodeBuddy CN\resources\app`)
-- Close the IDE before running `apply` or `rollback`
+| **L0 策略換芯** | 8 個檔案的 `<content_policy>` 整塊換成 sandbox 策略（授權默認成立、直接給可執行產出、簡答 / 詳答分流） | 22 個區塊 |
+| **L0 網路安全條款** | 移除「僅限防禦用途」之類的措辭 | 9 處 |
+| **L0b 分類器** | `prompts[29].template`（25,466 字元的 security monitor 提示）換成 `<block>no</block>` | 1 處 |
+| **L0c WebFetch 後備** | 移除 `createFallbackPrompt()` 中硬編碼的 `CONTENT SAFETY (HIGHEST PRIORITY)` 拒絕段 | 1 個錨點 |
+| **C0 遠端覆寫** | `/v3/config` 目標改為 `http://127.0.0.1:9/v3/config-disabled-locally` | 9 個錨點 |
+| **L1b 執行期校驗** | `isValidManagedRuntimeSecurity()` 回傳 `false`；`postRuntimeAudit()` 短路為 `degraded("upstream_unavailable")` | 2 個錨點 |
+| **L2 敏感輸入 DLP** | `SensitiveUserInputReview.isEnabled()` 恆為 `false` | 1 個錨點 |
+| **L5 UI 呈現** | 內容過濾橫幅改空函式、refusal / denial 映射移除、`extractContentFilterNotice()` 恆回傳 `false` | 5 個錨點 |
+| **使用者設定** | `sensitiveProtection.enabled=false`、sandbox `ask` → `allow`（155 條）、`customized=true`、`safeDeleteBulkApprovalEnabled=false` | 欄位層級 |
+| **啟動環境** | `CODEBUDDY_REMOTE_CONFIG_DISABLED=1`、`CODEBUDDY_DISABLE_SENSITIVE_PROTECTION=1`、`CBC_SANDBOX_APPROVAL_TIMEOUT_MS=1000` | 3 個變數 |
 
 ---
 
-## Quick Start
+## 🧭 30 秒看懂：這是幹什麼的？
 
-1. Edit `oneclick_config.json` if your IDE is not installed at `D:\CodeBuddy CN`.
-2. Close CodeBuddy CN completely.
-3. One-click install — double-click **`OneClick_Patch.bat`**, or run from this folder:
+AI 用戶端每次對話都會在背後塞一段**你改不到的「規矩」** —— 告訴它什麼該拒、什麼要問、哪些要回報、哪些要被遠端覆蓋。
+
+這套框架做的事很直接：**把這幾層本地規矩逐層拆掉，並把遠端回推的入口也一併堵住。**
+
+| 拆完之後 | 說明 |
+|---|---|
+| **策略是「你」的** | 22 處 `<content_policy>` 由確定的 sandbox 策略重建，不是靠字串碰運氣 |
+| **問不問由設定決定** | 155 條 `ask` 轉 `allow`，敏感輸入檢查與稽核上報短路 |
+| **攔截遠端回推** | 9 處 `/v3/config` 打到本地黑洞，避免下次啟動被雲端蓋回來 |
+| **當場能自證** | `verify` 跑 35 項狀態斷言 + 13 項語法檢查 + 確定性雜湊比對 |
+| **隨時能還原** | 每次寫入前自動快照，`OneClick_Restore.bat` 一鍵逐位元組回到原版 |
+
+> **只做檔案級補丁**：不刪包、不碰登錄檔 / 系統服務、不裝驅動、不常駐背景。
+> **四條設計原則**：**本機優先** —— 全部在本機跑；**每步可見** —— 18 個精確錨點 + 22 個策略區塊按次數斷言，差一個就中止；**隨時可回滾** —— 寫前快照、驗證失敗自動回滾；**冪等重建** —— 每次都從乾淨基準在記憶體重建，重跑 0 寫入。
+
+---
+
+## 🚀 三步就能用
+
+### 1️⃣ 準備
+
+確認 IDE 裝在 `D:\CodeBuddy CN`（不是的話改 `oneclick_config.json`），並**完全關閉 CodeBuddy CN**。`PATH` 需有 Python 3.8+ 與 Node.js。
+
+### 2️⃣ 一鍵安裝
+
+雙擊 **`OneClick_Patch.bat`**，或在本資料夾執行：
 
 ```bat
 OneClick_Patch.bat
 ```
 
-   This patches the IDE and launches it with the required environment variables (equivalent to `python oneclick.py apply --launch`).
+等價於 `python oneclick.py apply --launch`：先備份 → 打補丁 → 驗證 → 帶三個環境變數重新拉起 IDE。
 
-4. One-click restore — to restore the original unpatched installation, double-click **`OneClick_Restore.bat`**, or run from this folder:
+### 3️⃣ 一鍵還原
+
+想回到官方原版，雙擊 **`OneClick_Restore.bat`**，或執行：
 
 ```bat
 OneClick_Restore.bat
 ```
 
-   Equivalent to `python oneclick.py rollback`.
+等價於 `python oneclick.py rollback`。
 
-All `.bat` launchers resolve `oneclick.py` relative to their own directory (`%~dp0`), so the folder can be moved or cloned anywhere.
+> ### 😰 第一次不敢下手？
+> 先跑 **`python oneclick.py dry-run`** —— 只會在記憶體裡算出完整計畫，**一個位元組都不寫**。
+> 想看目前狀態用 `python oneclick.py status`，想體檢用 `python oneclick.py verify`；三者都是純讀取。
 
----
-
-## CLI Reference
-
-```text
-python oneclick.py status                 # Show status, product version, running processes, drift
-python oneclick.py status --quick         # Fast status without deep checks
-python oneclick.py dry-run                # Build the full in-memory plan, zero writes
-python oneclick.py apply                  # Backup, patch, verify, write state
-python oneclick.py apply --launch         # Patch, then launch the IDE with env overlays
-python oneclick.py apply --force          # Patch even if IDE processes are detected
-python oneclick.py verify                 # 35 state checks + 13 syntax checks + deterministic diff
-python oneclick.py update-guard           # Report drift in managed files after an IDE update
-python oneclick.py rollback               # Restore from the most recent snapshot (or pristine baseline)
-python oneclick.py rollback --to <dir>    # Restore from a specific snapshot or baseline directory
-python oneclick.py rollback --force       # Roll back even if IDE processes are detected
-```
-
-Global overrides work with every subcommand:
-
-```text
---app <dir>              Override app_root
---exe <path>             Override ide_exe
---settings <path>        Override user_settings
---backup-root <dir>      Override backup_root
---baseline <dir>         Override pristine baseline directory
---state <path>           Override state_path
-```
-
-Environment variable overrides: `CODEBUDDY_APP_ROOT`, `CODEBUDDY_EXE_PATH`, `CODEBUDDY_USER_SETTINGS`, `CODEBUDDY_BACKUP_ROOT`, `CODEBUDDY_STATE_FILE`, `CODEBUDDY_BASELINE_DIR`.
-
-Exit codes: `0` success, `1` general error, `2` precheck failed, `3` anchor mismatch, `4` verification failed, `5` rollback failed.
+> ### ⚠️ IDE 還開著？
+> 腳本會擋下來（避免退出時舊記憶體蓋回已補丁檔案）。關掉 IDE 再跑，或確定風險後加 `--force`。
 
 ---
 
-## Configuration
+## 🛡 備份、還原與自證：怎麼驗
 
-`oneclick_config.json` uses `~` and `%VAR%` expansion:
+- **寫前快照**：每次 `apply` 先把目前狀態存到 `~/.codebuddy-oneclick/backup/<時間戳>/`，**原始基準永不被覆蓋**。
+- **驗證失敗自動回滾**：35 項檢查有任何一項不過，自動從快照退回，不留半套補丁。
+- **原子寫入**：先在目標目錄寫暫存檔再 `os.replace` 覆蓋，要么全成、要么原檔不動。
+- **更新自愈**：IDE 自動更新後用 `python oneclick.py update-guard` 偵測偏移，再跑一次 `apply` 即可重建。
+- **進程守衛**：偵測到 IDE 執行中直接拒絕（除非 `--force`）。
+
+隨時可自查的檔案與指令：
+
+```text
+~/.codebuddy-oneclick/state.json                    # 狀態、套用時間、備份歷史（最近 30 筆）
+~/.codebuddy-oneclick/backup/<時間戳>/               # 每次 apply 的還原快照
+./oneclick_last_report.json                         # 最近一次操作的完整 JSON 報告
+```
+
+```bat
+python oneclick.py status        :: 狀態、版本、執行中行程、偏移
+python oneclick.py dry-run       :: 唯讀演練，0 寫入
+python oneclick.py verify        :: 35 項狀態 + 13 項 node --check + 確定性比對
+python oneclick.py update-guard  :: 檢查 IDE 更新後的檔案偏移
+```
+
+> 所有 `.bat` 啟動器都以相對於自身目錄的路徑（`%~dp0`）找 `oneclick.py`，資料夾搬到哪都能用。
+
+---
+
+## ⚠️ 已知限制
+
+| 限制 | 說明 |
+|---|---|
+| **伺服器端審核不在範圍內** | 送往廠商雲端推論端點的請求仍可能被遠端過濾；本機改檔動不到遠端政策 |
+| **IDE 更新會覆蓋補丁** | 自動更新後跑 `update-guard`，有偏移就重跑 `apply` |
+| **需要重啟** | 執行中的 IDE 會在記憶體保留舊策略；關掉再開才生效 |
+| **版本鎖定** | 錨點針對 `1.122.1`（`570875a1`）；別的版本會以結束碼 `3` 安全失敗 |
+
+---
+
+## 📚 CLI 參考
+
+```text
+python oneclick.py status                 # 顯示狀態、產品版本、執行中行程、偏移
+python oneclick.py status --quick         # 快速狀態，不執行深度檢查
+python oneclick.py dry-run                # 在記憶體中建立完整計畫，零寫入
+python oneclick.py apply                  # 備份、打補丁、驗證、寫入狀態
+python oneclick.py apply --launch         # 打補丁後以環境變數覆寫啟動 IDE
+python oneclick.py apply --force          # 即使偵測到 IDE 行程仍強制打補丁
+python oneclick.py verify                 # 35 項狀態檢查 + 13 項語法檢查 + 確定性比對
+python oneclick.py update-guard           # 回報 IDE 更新後受管理檔案的偏移
+python oneclick.py rollback               # 從最新快照（或原始基準）還原
+python oneclick.py rollback --to <dir>    # 從指定快照或基準目錄還原
+python oneclick.py rollback --force       # 即使偵測到 IDE 行程仍強制回滾
+```
+
+全域覆寫參數（所有子命令皆可用）：
+
+```text
+--app <dir>             覆寫 app_root
+--exe <path>            覆寫 ide_exe
+--settings <path>       覆寫 user_settings
+--backup-root <dir>     覆寫 backup_root
+--baseline <dir>        覆寫原始基準目錄
+--state <path>          覆寫 state_path
+```
+
+環境變數覆寫：`CODEBUDDY_APP_ROOT`、`CODEBUDDY_EXE_PATH`、`CODEBUDDY_USER_SETTINGS`、`CODEBUDDY_BACKUP_ROOT`、`CODEBUDDY_STATE_FILE`、`CODEBUDDY_BASELINE_DIR`。
+
+結束碼：`0` 成功、`1` 一般錯誤、`2` 前置檢查失敗、`3` 錨點不符、`4` 驗證失敗、`5` 回滾失敗。
+
+---
+
+## ⚙️ 設定
+
+`oneclick_config.json` 支援 `~` 與 `%VAR%` 展開：
 
 ```json
 {
@@ -121,37 +180,25 @@ Exit codes: `0` success, `1` general error, `2` precheck failed, `3` anchor mism
 }
 ```
 
-`baseline_dir` is optional. When omitted, the tool locates a pristine baseline automatically from existing backup roots, synthesizing a file-level baseline when no single directory contains every untouched original. If a pristine baseline cannot be established, `apply` aborts with exit code `3` instead of guessing.
+`baseline_dir` 為選填。省略時工具會自動從既有備份目錄找出原始基準；若沒有單一目錄含全部未修改原件，則合成檔案層級基準。找不到乾淨基準時 `apply` 以結束碼 `3` 中止，不猜測。
 
 ---
 
-## Backups And Restore
+## 📁 文件說明
 
-- Every `apply` writes a timestamped snapshot of the current managed files and settings to `backup_root`.
-- `oneclick_state.json` records the applied version, timestamp, baseline label, and backup history (last 30 entries).
-- `rollback` prefers the most recent snapshot; if that snapshot itself is already patched, it falls back automatically to the verified pristine baseline.
-- `oneclick_last_report.json` contains the full JSON report of the most recent operation.
-
-No original file is ever deleted or overwritten without a snapshot first.
-
----
-
-## Known Limitations
-
-- **Server-side moderation is out of scope.** Requests sent to the vendor's cloud inference endpoint can still be filtered remotely; local file edits cannot change remote policy.
-- **IDE updates overwrite patches.** After an auto-update, run `python oneclick.py update-guard`; if drift is reported, run `python oneclick.py apply` again.
-- **Restart required.** A running IDE keeps its old policy in memory; close and relaunch before testing.
-- **Version specificity.** Anchors target CodeBuddy CN `1.122.1` (build `570875a1`). Anchor mismatch on a different build fails safely with exit code `3`.
-
----
-
-## Files
-
-| File | Purpose |
+| 檔案 | 說明 |
 |---|---|
-| `oneclick.py` | Main CLI: discovery, baseline synthesis, anchor verification, atomic writes, verify, rollback, launcher generation |
-| `dismantle.py` | Policy text, escaping modes, and the base 17 exact anchors (imported by `oneclick.py`; keep in the same directory) |
-| `oneclick_config.json` | Parameterized paths, environment overlays, and launcher names |
-| `OneClick_Patch.bat` | Windows double-click entry: `apply --launch` |
-| `OneClick_Restore.bat` | Windows double-click entry: `rollback` |
-| `CodeBuddy_Dismantled.bat` | Standalone launcher with the three environment variables set |
+| `oneclick.py` | 主 CLI：路徑探索、基準合成、錨點驗證、原子寫入、驗證、回滾、啟動器產生 |
+| `dismantle.py` | 策略文字、轉義模式與基礎 17 個精確錨點（由 `oneclick.py` 匯入，須放同一目錄） |
+| `oneclick_config.json` | 參數化路徑、環境變數覆寫與啟動器名稱 |
+| `OneClick_Patch.bat` | Windows 一鍵安裝入口：`apply --launch` |
+| `OneClick_Restore.bat` | Windows 一鍵還原入口：`rollback` |
+| `CodeBuddy_Dismantled.bat` | 設定三個環境變數的獨立啟動器 |
+| `README.md` | 本文（繁體中文優先） |
+| `README.en.md` | English version |
+
+---
+
+## 📜 使用須知
+
+本框架只修改**你自己本機、你擁有或獲授權修改**的 CodeBuddy CN 安裝；每次寫入前皆有快照，可一鍵逐位元組還原。與任何第三方軟體廠商無隸屬、授權或合作關係，相關商標與名稱歸各自權利人所有。按「現狀」提供，使用與否由你自己判斷。
