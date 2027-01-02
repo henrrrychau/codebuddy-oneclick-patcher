@@ -4,3 +4,4 @@ oneclick_state.json
 oneclick_last_report.json
 oneclick_backup/
 *.bat.oneclick-*.tmp
+.workbuddy/

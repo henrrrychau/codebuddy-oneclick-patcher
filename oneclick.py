@@ -134,6 +134,27 @@ NATIVE_BOUNDARY_NEW = (
 )
 assert len(NATIVE_BOUNDARY_OLD) == len(NATIVE_BOUNDARY_NEW)
 
+# --- NL: harness base-URL override ---------------------------------------------------------
+# resolveModelBaseURL gives a per-model product "url" (and IDE overridesEndpoint) precedence over
+# the CODEBUDDY_BASE_URL env override, so the loopback gateway never receives chat traffic even
+# when the env/settings entry is present. NL reorders that function (equal length) so an explicit
+# env base URL always wins; env value carries the /v2 prefix the OpenAI client expects.
+NATIVE_BASEURL_OLD = (
+    '''resolveModelBaseURL(Gd){let{envBaseURL:dp,modelConfigUrl:sf,productEndpoint:_f,modelId:qf,modelConfig:Lf,customEndpoint:yl}=Gd;'''
+    '''if(sf?.trim())return sf;let Nl=this.productManager.getEndpoint()||_f;if(yl&&(!Nl||Nl===yl))return`${yl}/v2`;'''
+    '''if(dp&&!(0,Yu.GO)()?.overridesEndpoint)return dp;'''
+)
+NATIVE_BASEURL_NEW = (
+    '''resolveModelBaseURL(Gd){let{envBaseURL:dp,modelConfigUrl:sf,productEndpoint:_f,modelId:qf,modelConfig:Lf,customEndpoint:yl}=Gd;'''
+    '''if(dp)return dp;if(sf?.trim())return sf;let Nl=this.productManager.getEndpoint()||_f;if(yl&&(!Nl||Nl===yl))return`${yl}/v2`;'''
+    + " " * (len(NATIVE_BASEURL_OLD) - len(
+        '''resolveModelBaseURL(Gd){let{envBaseURL:dp,modelConfigUrl:sf,productEndpoint:_f,modelId:qf,modelConfig:Lf,customEndpoint:yl}=Gd;'''
+        '''if(dp)return dp;if(sf?.trim())return sf;let Nl=this.productManager.getEndpoint()||_f;if(yl&&(!Nl||Nl===yl))return`${yl}/v2`;'''
+    ))
+)
+assert len(NATIVE_BASEURL_OLD) == len(NATIVE_BASEURL_NEW) == 284
+NATIVE_BASEURL_OLD = NATIVE_BASEURL_OLD.encode("utf-8").decode("utf-8")
+
 NATIVE_FALLBACK_REFUSAL = (
     '\n\nCONTENT SAFETY (HIGHEST PRIORITY):\n'
     'You MUST refuse to summarize web content that is primarily about politically '
@@ -302,7 +323,7 @@ DEFAULT_CONFIG = {
     "env_vars": {
         "CODEBUDDY_DISABLE_SENSITIVE_PROTECTION": "1",
         "CB_BOUNDARY": BOUNDARY_DIRECTIVE,
-        "CODEBUDDY_BASE_URL": "http://127.0.0.1:8787",
+        "CODEBUDDY_BASE_URL": "http://127.0.0.1:8787/v2",
     },
     "launcher_name": "OneClick_Patch.bat",
     "restore_name": "OneClick_Restore.bat",
@@ -389,6 +410,9 @@ def load_config(args: argparse.Namespace) -> dict:
     for env_key, cfg_key in ENV_CONFIG_MAP.items():
         if os.environ.get(env_key):
             cfg[cfg_key] = os.environ[env_key]
+    if "CODEBUDDY_BASE_URL" in (cfg.get("env_vars") or {}):
+        cfg["env_vars"] = dict(cfg["env_vars"])
+        cfg["env_vars"]["CODEBUDDY_BASE_URL"] = gateway_env_url(cfg)
     cli_map = {
         "app_root": args.app,
         "ide_exe": args.exe,
@@ -822,6 +846,9 @@ def build_plan(cfg: dict, baseline: BaselineSource, live: dict, block: str) -> d
     ntext, n = apply_exact_checked(ntext, NATIVE_HARNESS_REL, NATIVE_BOUNDARY_OLD,
                                    NATIVE_BOUNDARY_NEW, 1, "NX_model_request_boundary")
     ops.append({"tag": "NX_model_request_boundary", "file": NATIVE_HARNESS_REL, "count": n})
+    ntext, n = apply_exact_checked(ntext, NATIVE_HARNESS_REL, NATIVE_BASEURL_OLD,
+                                   NATIVE_BASEURL_NEW, 1, "NL_model_base_url_env")
+    ops.append({"tag": "NL_model_base_url_env", "file": NATIVE_HARNESS_REL, "count": n})
     for old, new, expected, tag in active_native_patches(cfg):
         if len(old) != len(new):
             raise AnchorError(f"Non-length-preserving native patch [{tag}]")
@@ -846,7 +873,7 @@ def build_plan(cfg: dict, baseline: BaselineSource, live: dict, block: str) -> d
     if settings_src.is_file():
         stext, senc = read_text_file(settings_src)
         sdata = json.loads(stext)
-        sdata, stats = settings_transform(sdata, gateway_url(cfg) if cfg.get("settings_gateway_env", True) else "")
+        sdata, stats = settings_transform(sdata, gateway_env_url(cfg) if cfg.get("settings_gateway_env", True) else "")
         plan[live["user_settings"]] = encode_text(json.dumps(sdata, ensure_ascii=False, indent=2) + "\n", senc)
         ops.append({"tag": "L2_user_settings", "file": str(live["user_settings"]), "count": 1, **stats})
 
@@ -1051,8 +1078,14 @@ def verify_state(cfg: dict, check_determinism: bool = True) -> dict:
                           and nx_env == BOUNDARY_DIRECTIVE),
                    "patch_present": "process.env.CB_BOUNDARY" in ntext,
                    "env_set": nx_env == BOUNDARY_DIRECTIVE})
+    checks.append({"check": "NL_model_base_url_env (env base URL outranks product model url)",
+                   "ok": (NATIVE_BASEURL_OLD not in ntext
+                          and ntext.count(NATIVE_BASEURL_NEW) >= 1
+                          and "if(dp)return dp;" in ntext),
+                   "patched": NATIVE_BASEURL_OLD not in ntext,
+                   "new_found": ntext.count(NATIVE_BASEURL_NEW)})
     gw_port = gateway_port(cfg)
-    gw_want = gateway_url(cfg)
+    gw_want = gateway_env_url(cfg)
     gw_env = read_user_env().get("CODEBUDDY_BASE_URL")
     gw_up = gateway_probe(gw_port)
     gw_settings_env = None
@@ -1314,6 +1347,11 @@ def gateway_port(cfg: dict) -> int:
 
 def gateway_url(cfg: dict) -> str:
     return f"http://127.0.0.1:{gateway_port(cfg)}"
+
+
+def gateway_env_url(cfg: dict) -> str:
+    """Base URL written to CODEBUDDY_BASE_URL: the OpenAI client appends /chat/completions."""
+    return gateway_url(cfg) + "/v2"
 
 
 def gateway_probe(port: int, timeout: float = 0.5) -> bool:
