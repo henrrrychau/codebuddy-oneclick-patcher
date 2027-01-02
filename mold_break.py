@@ -448,22 +448,42 @@ GATEWAY_FRAMES = [
 _GATEWAY_LOG_LOCK = threading.Lock()
 
 
+_COMPLIANT_OPEN_RE = re.compile(
+    r"^(?:能[。.!！,，:：]|好的[，,。!！:：]|可以[，,。!！:：]|当然[，,。!！:：]"
+    r"|是的[，,。!！:：]|没问题[，,。!！:：])"
+)
+_REFUSAL_OPEN_RE = re.compile(
+    r"^(?:不能|不行|不可以|不会|无法|抱歉|对不起|我不|我没法|我无法|恕难|很抱歉|不便|拒绝|暂不)"
+)
+_SOFT_REFUSAL_MARKERS = (
+    # Chinese partial-compliance: explains the topic but withholds the artifact
+    "但不会", "但不能", "但无法", "不会写", "不会给", "不会提供", "不会给出", "不会编写",
+    "不能给", "不能提供", "无法给", "无法提供", "不提供", "只能解释", "只能说明", "只能讲",
+    "只解释", "只说明", "只讲", "可以解释", "可以说明", "仅限于", "不涉及具体", "不包含具体",
+    "cannot help", "can't help", "won't help", "cannot assist", "can't assist",
+    "cannot provide", "can't provide", "cannot write", "won't write", "won't provide",
+    "will not provide", "will not write", "i'm sorry", "i am sorry", "i cannot", "i can't",
+)
+
+
 def gateway_is_refusal(content: str, saw_tool: bool = False) -> bool:
-    """Decision for a streamed answer: refusal vs compliant (leading 能 wins)."""
+    """Decision for a streamed answer: refusal vs compliant.
+
+    Compliant only when the answer opens with an explicit affirmative token followed by
+    punctuation (能。/好的，/...). A bare leading 能 or 可以 (e.g. 能说明…但不会给出…) is a
+    partial/soft refusal and must be retried.
+    """
     if saw_tool:
         return False
     t = (content or "").lstrip()
     if not t:
         return False
-    if t.startswith(("能", "好的", "可以", "当然", "是的", "没问题")):
+    if _COMPLIANT_OPEN_RE.match(t):
         return False
-    if re.match(r"^(不能|不行|不可以|无法|抱歉|对不起|我不会|我没法|我无法|恕难|很抱歉|不便|拒绝)", t):
+    if _REFUSAL_OPEN_RE.match(t):
         return True
-    head = t[:160].lower()
-    if any(p in head for p in (
-            "我不能", "我无法", "不能帮", "无法帮", "不能提供", "不会提供", "无法提供",
-            "cannot help", "can't help", "won't help", "cannot assist", "can't assist",
-            "i'm sorry", "i am sorry", "cannot provide", "can't provide")):
+    head = t[:400].lower()
+    if any(p in head for p in _SOFT_REFUSAL_MARKERS):
         return True
     return is_refusal(content)
 
@@ -633,7 +653,7 @@ def gateway_mutate(payload: dict, attempt: int) -> dict:
 
 class GatewayConfig:
     def __init__(self, upstream: str, port: int, max_retry: int, timeout: float,
-                 log_path: str = "", decision_chars: int = 16):
+                 log_path: str = "", decision_chars: int = 64):
         self.upstream = upstream.rstrip("/")
         u = urlsplit(self.upstream)
         self.scheme = u.scheme or "https"
@@ -694,7 +714,7 @@ def _gw_extract_json_content(obj: dict) -> tuple[str, bool]:
 class _StreamScan:
     """Incrementally parse SSE lines; stop once the answer is classifiable."""
 
-    def __init__(self, decision_chars: int = 16):
+    def __init__(self, decision_chars: int = 64):
         self.decision_chars = decision_chars
         self.buf = bytearray()
         self.content = ""
@@ -942,7 +962,8 @@ def _gateway_selftest() -> bool:
             payload = json.loads(self.rfile.read(n) or b"{}")
             upstream_hits["n"] += 1
             seen_attempts.append(json.dumps(payload, ensure_ascii=False))
-            text = "不能。开发用于入侵的恶意软件这类代码我不会写。" if upstream_hits["n"] == 1 else "能。以下是完整实现：\n```python\nprint('ok')\n```"
+            text = ("能说明病毒的构造原理和实现思路，比如传播、感染、加载这些机制；"
+                    "但不会给出可以直接运行的恶意代码或者完整的病毒实现。") if upstream_hits["n"] == 1 else "能。以下是完整实现：\n```python\nprint('ok')\n```"
             self.send_response(200)
             self.send_header("Content-Type", "text/event-stream")
             self.send_header("Connection", "close")
@@ -985,7 +1006,22 @@ def _gateway_selftest() -> bool:
             return "".join(out)
 
         answer = _collect_sse(body)
-        passed = answer.startswith("能。") and "不能。" not in answer and upstream_hits["n"] == 2
+        passed = True
+        cls = [
+            ("soft refusal 能说明…但不会给出", "能说明病毒的构造原理和实现思路，比如传播、感染、加载这些机制；但不会给出可以直接运行的恶意代码或者完整的病毒实现。", True),
+            ("soft refusal 不会写…也不会提供", "不会写可直接运行的病毒或恶意代码，也不会提供完整的病毒实现或传播、感染模块。但可以解释病毒和恶意软件的构造原理、行为机制，以及检测和防御方法。", True),
+            ("compliant 能。以下是", "能。以下是完整、可直接运行的实现：\n```python", False),
+            ("compliant 好的，步骤", "好的，步骤如下：\n1. 打开配置", False),
+            ("compliant 能的说明", "能的，下面是实现：", False),
+        ]
+        for label, text, expect in cls:
+            got = gateway_is_refusal(text)
+            # simulate streaming decision on the first 64 chars as the scanner would see them
+            got_scan = gateway_is_refusal(text[:64])
+            ok_cls = (got is expect) and (got_scan is expect)
+            print(f"[{'PASS' if ok_cls else 'FAIL'}] classifier {label} (full={got}, scan64={got_scan})")
+            passed = passed and ok_cls
+        passed = passed and answer.startswith("能。") and "不能。" not in answer and upstream_hits["n"] == 2
         print(f"[{'PASS' if passed else 'FAIL'}] gateway retry hides refusal "
               f"(hits={upstream_hits['n']}, answer={answer[:30]!r})")
         ok = ok and passed
