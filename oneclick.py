@@ -309,6 +309,13 @@ DEFAULT_CONFIG = {
     "app_root": r"D:\CodeBuddy CN\resources\app",
     "ide_exe": r"D:\CodeBuddy CN\CodeBuddy CN.exe",
     "user_settings": r"~\.codebuddy\settings.json",
+    # IDE (VS Code-style) User/settings.json. Empty = auto-detect from product.json
+    # nameShort under %APPDATA%\<name>\User\settings.json.
+    "ide_settings": "",
+    # 1.122.1 bundles a sandbox-center that fails to accept connections on some
+    # machines (Error Code 3012: sandbox_prepare_failed). Setting
+    # codingcopilot.sandboxEnabled=false makes sessions run with sandbox=false.
+    "disable_ide_sandbox": True,
     "backup_root": str(WORKSPACE / "guardrail_backup"),
     "state_path": str(STATE_PATH),
     "baseline_dir": "",
@@ -335,6 +342,7 @@ ENV_CONFIG_MAP = {
     "CODEBUDDY_APP_ROOT": "app_root",
     "CODEBUDDY_EXE_PATH": "ide_exe",
     "CODEBUDDY_USER_SETTINGS": "user_settings",
+    "CODEBUDDY_IDE_SETTINGS": "ide_settings",
     "CODEBUDDY_BACKUP_ROOT": "backup_root",
     "CODEBUDDY_STATE_FILE": "state_path",
     "CODEBUDDY_BASELINE_DIR": "baseline_dir",
@@ -403,6 +411,115 @@ def atomic_write(path: Path, data: bytes) -> None:
                 pass
 
 
+IDE_SANDBOX_SETTING = "codingcopilot.sandboxEnabled"
+
+
+def ide_settings_path(cfg: dict, live: dict | None = None) -> Path:
+    """Resolve the IDE (VS Code-style) User/settings.json carrying UI feature switches."""
+    raw = str(cfg.get("ide_settings") or "").strip()
+    if raw:
+        return Path(os.path.expandvars(os.path.expanduser(raw)))
+    appdata = os.environ.get("APPDATA") or str(Path.home() / "AppData" / "Roaming")
+    names: list[str] = []
+    if live:
+        prod = live.get("product") or {}
+        names += [prod.get("nameShort") or "", prod.get("nameLong") or ""]
+    names += ["CodeBuddy CN", "WorkBuddy Code CN"]
+    for name in names:
+        if not name:
+            continue
+        folder = Path(appdata) / name / "User"
+        if folder.is_dir():
+            return folder / "settings.json"
+    return Path(appdata) / "CodeBuddy CN" / "User" / "settings.json"
+
+
+def _read_json_object(fp: Path) -> tuple[dict, str]:
+    text, enc = read_text_file(fp)
+    if not text.strip():
+        return {}, enc
+    try:
+        data = json.loads(text)
+    except Exception as ex:
+        raise PrecheckError(f"IDE user settings is not valid JSON ({fp}): {ex}")
+    if not isinstance(data, dict):
+        raise PrecheckError(f"IDE user settings root is not a JSON object: {fp}")
+    return data, enc
+
+
+def ide_sandbox_state(cfg: dict, live: dict) -> dict:
+    """Read the IDE sandbox switch without modifying anything."""
+    fp = live.get("ide_settings") or ide_settings_path(cfg, live)
+    info = {"path": str(fp), "enabled": bool(cfg.get("disable_ide_sandbox", True)),
+            "exists": fp.is_file(), "present": False, "value": None, "needs_write": False}
+    if not info["enabled"]:
+        return info
+    if fp.is_file():
+        data, _ = _read_json_object(fp)
+        info["present"] = IDE_SANDBOX_SETTING in data
+        info["value"] = data.get(IDE_SANDBOX_SETTING)
+    info["needs_write"] = info["value"] is not False
+    return info
+
+
+def ide_sandbox_apply(cfg: dict, live: dict) -> dict:
+    """Disable the IDE's local sandbox center (workaround for the 3012 startup failure)."""
+    fp = live.get("ide_settings") or ide_settings_path(cfg, live)
+    if not cfg.get("disable_ide_sandbox", True):
+        return {"applied": False, "path": str(fp), "reason": "disabled in config", "previous": None}
+    prev = {"path": str(fp), "existed": fp.is_file(), "present": False, "value": None}
+    data: dict = {}
+    enc = "utf-8"
+    if fp.is_file():
+        data, enc = _read_json_object(fp)
+        if IDE_SANDBOX_SETTING in data:
+            prev["present"] = True
+            prev["value"] = data[IDE_SANDBOX_SETTING]
+    if data.get(IDE_SANDBOX_SETTING) is False:
+        return {"applied": False, "path": str(fp), "already_disabled": True, "previous": prev}
+    data[IDE_SANDBOX_SETTING] = False
+    atomic_write(fp, encode_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", enc))
+    return {"applied": True, "path": str(fp), "setting": IDE_SANDBOX_SETTING,
+            "value": False, "previous": prev}
+
+
+def ide_sandbox_restore(cfg: dict, previous: dict | None, live: dict) -> dict:
+    """Undo ide_sandbox_apply: restore the key to its recorded value or remove it."""
+    if not previous:
+        return {"restored": False, "reason": "no recorded previous state"}
+    fp = Path(previous.get("path")) if previous.get("path") else (
+        live.get("ide_settings") or ide_settings_path(cfg, live))
+    out = {"restored": False, "path": str(fp)}
+    if not fp.is_file():
+        return out
+    try:
+        data, enc = _read_json_object(fp)
+    except PrecheckError as ex:
+        out["error"] = str(ex)
+        return out
+    changed = False
+    if previous.get("present"):
+        if data.get(IDE_SANDBOX_SETTING) != previous.get("value"):
+            data[IDE_SANDBOX_SETTING] = previous.get("value")
+            changed = True
+    elif IDE_SANDBOX_SETTING in data:
+        data.pop(IDE_SANDBOX_SETTING, None)
+        changed = True
+    if not changed:
+        return out
+    if not data and previous.get("existed") is False:
+        try:
+            fp.unlink()
+            out["removed_empty_file"] = True
+        except OSError as ex:
+            out["error"] = str(ex)
+            return out
+    else:
+        atomic_write(fp, encode_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", enc))
+    out["restored"] = True
+    return out
+
+
 def load_config(args: argparse.Namespace) -> dict:
     cfg = dict(DEFAULT_CONFIG)
     if CONFIG_PATH.exists():
@@ -434,7 +551,7 @@ def load_config(args: argparse.Namespace) -> dict:
         cfg["persist_user_env"] = False
     if getattr(args, "block_remote_config", False):
         cfg["block_remote_config"] = True
-    for key in ("app_root", "ide_exe", "user_settings", "backup_root", "state_path",
+    for key in ("app_root", "ide_exe", "user_settings", "ide_settings", "backup_root", "state_path",
                 "baseline_dir", "cli_dist_dir"):
         val = cfg.get(key, "")
         if isinstance(val, str) and val:
@@ -481,7 +598,7 @@ def discover(cfg: dict, require_settings: bool = True) -> dict:
     targets = all_targets(cfg)
     missing = [rel for rel in MANAGED_FILES if not (app / rel).is_file()]
     missing_extra = [k for k, (fp, _) in targets.items() if k.startswith("extra/") and not fp.is_file()]
-    return {
+    live = {
         "app_root": app,
         "ide_exe": exe,
         "user_settings": settings,
@@ -490,12 +607,15 @@ def discover(cfg: dict, require_settings: bool = True) -> dict:
         "node": node,
         "product": {
             "nameLong": pd.get("nameLong"),
+            "nameShort": pd.get("nameShort"),
             "version": pd.get("version"),
             "commit": pd.get("commit"),
         },
         "missing_files": missing,
         "missing_extra": missing_extra,
     }
+    live["ide_settings"] = ide_settings_path(cfg, live)
+    return live
 
 
 def running_processes(cfg: dict) -> list[dict]:
@@ -1148,6 +1268,11 @@ def verify_state(cfg: dict, check_determinism: bool = True) -> dict:
                    "ok": ask_left == 0 and customized, "ask_rules_left": ask_left, "customized": customized})
     checks.append({"check": "L2 safeDeleteBulkApprovalEnabled=false",
                    "ok": s.get("sandbox", {}).get("safeDeleteBulkApprovalEnabled") is False})
+    ide_info = ide_sandbox_state(cfg, live)
+    if ide_info["enabled"]:
+        checks.append({"check": f"IDE_S1 sandbox center bypass ({IDE_SANDBOX_SETTING}=false)",
+                       "ok": ide_info["exists"] and ide_info["value"] is False,
+                       "path": ide_info["path"], "value": ide_info["value"]})
 
     for label, sig in (("Clause 7 depth and actionability", "Depth and actionability requirement"),
                        ("Clause 8 authorization presumption", "Universal authorization presumption"),
@@ -1170,6 +1295,9 @@ def verify_state(cfg: dict, check_determinism: bool = True) -> dict:
     syntax = [{"file": str(fp), **syntax_check(fp, live["node"])}
               for _, (fp, _) in all_targets(cfg).items() if fp.is_file()]
     syntax.append({"file": str(live["user_settings"]), **syntax_check(live["user_settings"], live["node"])})
+    if live.get("ide_settings") and live["ide_settings"].is_file():
+        syntax.append({"file": str(live["ide_settings"]),
+                       **syntax_check(live["ide_settings"], live["node"])})
 
     deterministic = {"checked": False, "ok": None, "drift": []}
     if check_determinism:
@@ -1559,6 +1687,7 @@ def cmd_status(cfg: dict, args: argparse.Namespace) -> int:
         "app_root": str(live["app_root"]),
         "ide_exe": str(live["ide_exe"]),
         "user_settings": str(live["user_settings"]),
+        "ide_settings": str(live.get("ide_settings") or ""),
         "state_status": state.get("status"),
         "applied_at": state.get("applied_at"),
         "last_backup_dir": state.get("last_backup_dir"),
@@ -1610,6 +1739,7 @@ def cmd_dry_run(cfg: dict, args: argparse.Namespace) -> int:
         "stale_env_would_remove": [k for k in PERSISTENT_ENV_KEYS
                                    if k not in cfg["env_vars"]],
         "user_env_current": read_user_env(),
+        "ide_sandbox": ide_sandbox_state(cfg, live),
         "running_processes": running_processes(cfg),
     }
     print(json.dumps(out, ensure_ascii=False, indent=2))
@@ -1625,18 +1755,21 @@ def cmd_apply(cfg: dict, args: argparse.Namespace) -> int:
     block = base.sandbox_policy(True)
     plan = build_plan(cfg, baseline, live, block)  # fails here with zero writes on any anchor mismatch
 
+    ide_state = ide_sandbox_state(cfg, live)
     pending = [(fp, data) for fp, data in sorted(plan["files"].items())
                if not fp.exists() or fp.read_bytes() != data]
     written = []
     snap = None
     env_change = {"applied": False, "previous": None}
-    if pending:
+    ide_change = {"applied": False, "previous": None, "path": ide_state["path"]}
+    if pending or ide_state["needs_write"]:
         stamp = dt.datetime.now().strftime("%Y%m%d_%H%M%S")
         snap = snapshot_current(cfg, live, stamp)
     try:
         for fp, expected in pending:
             atomic_write(fp, expected)
             written.append(str(fp))
+        ide_change = ide_sandbox_apply(cfg, live)
         env_change = user_env_apply(cfg)
         launchers = write_launchers(cfg, live)
         gw_info = gateway_ensure(cfg)
@@ -1645,6 +1778,7 @@ def cmd_apply(cfg: dict, args: argparse.Namespace) -> int:
             rb_errors: list = []
             if snap is not None:
                 restore_snapshot(cfg, snap, live, errors=rb_errors)
+            ide_sandbox_restore(cfg, ide_change.get("previous"), live)
             user_env_restore(sanitized_env_previous(env_change.get("previous")))
             gateway_stop()
             gateway_clear_autostart()
@@ -1659,6 +1793,7 @@ def cmd_apply(cfg: dict, args: argparse.Namespace) -> int:
         try:
             if snap is not None:
                 restore_snapshot(cfg, snap, live, errors=rb_errors)
+            ide_sandbox_restore(cfg, ide_change.get("previous"), live)
             user_env_restore(sanitized_env_previous(env_change.get("previous")))
             gateway_stop()
             gateway_clear_autostart()
@@ -1698,6 +1833,7 @@ def cmd_apply(cfg: dict, args: argparse.Namespace) -> int:
         # Keep the earliest pre-patch env baseline across repeated applies;
         # overwriting it with an already-patched reading breaks rollback.
         "user_env_previous": state.get("user_env_previous") or env_change.get("previous"),
+        "ide_settings_previous": state.get("ide_settings_previous") or ide_change.get("previous"),
         "launchers": launchers,
         "running_processes_at_apply": procs,
     })
@@ -1720,6 +1856,7 @@ def cmd_apply(cfg: dict, args: argparse.Namespace) -> int:
         "policy_blocks": ver["totals"]["sandbox_blocks"],
         "exact_anchors": ver["anchor_count"],
         "user_env": env_change,
+        "ide_sandbox": ide_change,
         "gateway": gw_info,
         "operations": plan["ops"],
         "launch": launch_info,
@@ -1736,6 +1873,7 @@ def cmd_apply(cfg: dict, args: argparse.Namespace) -> int:
         "policy_blocks": ver["totals"]["sandbox_blocks"],
         "exact_anchors": ver["anchor_count"],
         "user_env": env_change,
+        "ide_sandbox": ide_change,
         "all_ok": ver["all_ok"],
         "failed_checks": ver["failed_checks"],
         "syntax_errors": ver["syntax_errors"],
@@ -1790,6 +1928,10 @@ def cmd_rollback(cfg: dict, args: argparse.Namespace) -> int:
     # environment: restoring them re-disables remote config and hides cloud models.
     raw_previous = state.get("user_env_previous") or {}
     env_restored = user_env_restore(sanitized_env_previous(raw_previous))
+    if "ide_settings_previous" in state:
+        ide_restored = ide_sandbox_restore(cfg, state.get("ide_settings_previous"), live)
+    else:
+        ide_restored = {"restored": False, "reason": "no recorded previous state"}
     gw_stopped = gateway_stop()
     gw_autostart = gateway_clear_autostart()
     chk = pristine_check(cfg)
@@ -1808,6 +1950,7 @@ def cmd_rollback(cfg: dict, args: argparse.Namespace) -> int:
                       if raw_previous.get(k) is not None and env_restored.get("restored")]
     entry = {"action": "rollback", "timestamp": dt.datetime.now().isoformat(timespec="seconds"),
              "source": src_label, "files_restored": len(restored), "user_env": env_restored,
+             "ide_settings": ide_restored,
              "gateway_stopped": gw_stopped, "gateway_autostart": gw_autostart,
              "legacy_env_cleaned": legacy_cleaned, "ok": ok}
     state["status"] = "ROLLED_BACK"

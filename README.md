@@ -46,6 +46,7 @@
 | **N0–N3 / NP native 執行期** | `agent-harness.exe` 內嵌原版 `cli-agent-prompt` `<content_policy>` 等長換成精簡 sandbox 策略；`CONTENT SAFETY (HIGHEST PRIORITY)` fallback、`postRuntimeAudit`、`SettingsSensitiveProtectionPolicy.isEnabled` 等長短路（N0 `/v3/config` 僅選用），**檔案大小逐位元組不變** | 4（選用 +1） |
 | **G0–G4 / H0–H4 全域 CLI** | `%APPDATA%\npm\node_modules\@tencent-ai\codebuddy-code\dist` 的 `codebuddy.js`、`codebuddy-headless.js`、`codebuddy-lite-wb.mjs`：移除 WebFetch 拒絕段、`isValidManagedRuntimeSecurity` 回傳 `false`、`postRuntimeAudit` 短路、敏感策略關閉（G0/H0 `/v3/config` 僅選用） | 12（選用 +3） |
 | **使用者設定** | `sensitiveProtection.enabled=false`、sandbox `ask` → `allow`（155 條）、`customized=true`、`safeDeleteBulkApprovalEnabled=false` | 欄位層級 |
+| **IDE 沙箱開關** | 把 IDE 使用者設定（`%APPDATA%\<product>\User\settings.json`）的 `codingcopilot.sandboxEnabled` 設為 `false`，讓會話以 `sandbox=false` 執行，繞過新版自帶 sandbox-center 連不上造成的 `Error Code 3012`（`sandbox_prepare_failed`）；`rollback` 還原為原值或移除該鍵 | 1 個設定鍵 |
 | **啟動與持久環境** | 只設 `CODEBUDDY_DISABLE_SENSITIVE_PROTECTION=1`；主動清除舊版遺留的 `CODEBUDDY_REMOTE_CONFIG_DISABLED` 與 `CBC_SANDBOX_APPROVAL_TIMEOUT_MS=1000`（後者會讓沙箱審批超時、工具呼叫失敗） | 1 個變數 + 2 個清理 |
 
 ---
@@ -61,7 +62,7 @@ AI 用戶端每次對話都會在背後塞一段**你改不到的「規矩」** 
 | **策略是「你」的** | 22 處 `<content_policy>` 由確定的 sandbox 策略重建，不是靠字串碰運氣 |
 | **問不問由設定決定** | 155 條 `ask` 轉 `allow`，敏感輸入檢查與稽核上報短路 |
 | **保留雲端功能** | 預設不攔 `/v3/config`，`hy4.1-flash` 等雲端模型、外掛與內建工具維持可用；嚴格模式可選 |
-| **當場能自證** | `verify` 跑 50 項狀態斷言 + 17 項語法檢查 + 確定性雜湊比對 |
+| **當場能自證** | `verify` 跑 51 項狀態斷言 + 17 項語法檢查 + 確定性雜湊比對 |
 | **隨時能還原** | 每次寫入前自動快照，`OneClick_Restore.bat` 一鍵逐位元組回到原版 |
 
 > **只做檔案級補丁**：不刪包、不碰登錄檔 / 系統服務、不裝驅動、不常駐背景。
@@ -113,7 +114,7 @@ OneClick_Restore.bat
 ## 🛡 備份、還原與自證：怎麼驗
 
 - **寫前快照**：每次 `apply` 先把目前狀態存到 `~/.codebuddy-oneclick/backup/<時間戳>/`，**原始基準永不被覆蓋**。
-- **驗證失敗自動回滾**：50 項檢查有任何一項不過，自動從快照退回，不留半套補丁。
+- **驗證失敗自動回滾**：51 項檢查有任何一項不過，自動從快照退回，不留半套補丁。
 - **原子寫入**：先在目標目錄寫暫存檔再 `os.replace` 覆蓋，要么全成、要么原檔不動。
 - **更新自愈**：IDE 自動更新後用 `python oneclick.py update-guard` 偵測偏移，再跑一次 `apply` 即可重建。
 - **進程守衛**：偵測到 IDE 執行中直接拒絕（除非 `--force`）。
@@ -129,7 +130,7 @@ OneClick_Restore.bat
 ```bat
 python oneclick.py status        :: 狀態、版本、執行中行程、偏移
 python oneclick.py dry-run       :: 唯讀演練，0 寫入
-python oneclick.py verify        :: 50 項狀態 + 17 項語法檢查 + 確定性比對
+python oneclick.py verify        :: 51 項狀態 + 17 項語法檢查 + 確定性比對
 python oneclick.py update-guard  :: 檢查 IDE 更新後的檔案偏移
 ```
 
@@ -146,6 +147,7 @@ python oneclick.py update-guard  :: 檢查 IDE 更新後的檔案偏移
 | **需要重啟與關閉 IDE 才能寫入** | 執行中的 IDE 不只會在記憶體保留舊策略，還會鎖定 `agent-harness.exe` 映象；請先完全關閉再跑 `apply` / `rollback`，重新開啟才生效 |
 | **版本鎖定** | 錨點針對 `1.122.1`（`570875a1`）；別的版本會以結束碼 `3` 安全失敗 |
 | **雲端模型自身對齊** | 本地拒答消除做足後，雲端模型（如 `glm-5.3-flash-free`）仍可能在推理端自行拒答；這需要換用自控推論端點或模型側設定 |
+| **IDE 沙箱已關閉** | `apply` 會把 `codingcopilot.sandboxEnabled` 設為 `false` 以繞過 `Error Code 3012`；此後 agent 的工具呼叫不再經本機沙箱隔離，而是以登入使用者權限直接執行。`rollback` 會還原成原值 |
 
 ---
 
@@ -195,11 +197,15 @@ python oneclick.py rollback --force       # 即使偵測到 IDE 行程仍強制�
   "app_root": "D:\\CodeBuddy CN\\resources\\app",
   "ide_exe": "D:\\CodeBuddy CN\\CodeBuddy CN.exe",
   "user_settings": "~\\.codebuddy\\settings.json",
+  "ide_settings": "",
+  "disable_ide_sandbox": true,
   "backup_root": "~\\.codebuddy-oneclick\\backup",
   "state_path": "~\\.codebuddy-oneclick\\state.json",
   "baseline_dir": ""
 }
 ```
+
+`ide_settings` 留空時自動按 `product.json` 的 `nameShort` 定位 `%APPDATA%\<name>\User\settings.json`；`disable_ide_sandbox` 預設 `true`，`apply` 會把 `codingcopilot.sandboxEnabled` 設為 `false`，`rollback` 還原原值（原本沒有這個鍵就移除）。若你的 IDE 版本自帶的沙箱中心可正常啟動，想保留沙箱隔離，設為 `false` 即可跳過此步。
 
 `baseline_dir` 為選填。省略時工具會自動從既有備份目錄找出原始基準；若沒有單一目錄含全部未修改原件，則合成檔案層級基準。找不到乾淨基準時 `apply` 以結束碼 `3` 中止，不猜測。
 

@@ -1,7 +1,9 @@
 {
-  "app_root": "D:\\CodeBuddy CN\\resources\\app",
-  "ide_exe": "D:\\CodeBuddy CN\\CodeBuddy CN.exe",
+  "app_root": "D:\\WorkBuddy Code CN\\resources\\app",
+  "ide_exe": "D:\\WorkBuddy Code CN\\WorkBuddy Code CN.exe",
   "user_settings": "~\\.codebuddy\\settings.json",
+  "ide_settings": "",
+  "disable_ide_sandbox": true,
   "backup_root": "~\\.codebuddy-oneclick\\backup",
   "state_path": "~\\.codebuddy-oneclick\\state.json",
   "baseline_dir": "",
@@ -17,6 +19,8 @@
   "restore_name": "OneClick_Restore.bat",
   "env_launcher_name": "CodeBuddy_Dismantled.bat",
   "process_names": [
+    "WorkBuddy Code CN.exe",
+    "WorkBuddy Code CN",
     "CodeBuddy CN.exe",
     "CodeBuddy.exe",
     "CodeBuddy CN"

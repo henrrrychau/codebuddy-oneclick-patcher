@@ -24,7 +24,7 @@ A deterministic, reversible patcher and full restore tool for the locally instal
 - **Anchor-verified patching** — 25 default exact string anchors (38 in opt-in strict mode) and 22 `<content_policy>` blocks are asserted by exact occurrence count before any write; a mismatch aborts with zero writes.
 - **Automatic backup and auto-rollback on verification failure** — a timestamped snapshot of the pre-apply state is written before patching; if verification fails, the snapshot is restored automatically.
 - **Process guard** — refuses to patch while the IDE is running (override with `--force`), so in-memory state cannot overwrite patched files on exit.
-- **Syntax verification** — `node --check` on all JavaScript targets plus 50 state assertions, JSON/PE validation and a deterministic hash comparison.
+- **Syntax verification** — `node --check` on all JavaScript targets plus 51 state assertions, JSON/PE validation and a deterministic hash comparison.
 - **Update guard** — detects drift in managed files after an IDE auto-update.
 
 ---
@@ -47,6 +47,7 @@ A deterministic, reversible patcher and full restore tool for the locally instal
 | L2 Sensitive input DLP | `SensitiveUserInputReview.isEnabled` disabled | 1 anchor |
 | L5 UI presentation | Content-filter notice extraction and refusal banner / stop-reason mapping neutralized | 5 anchors |
 | User settings | `sensitiveProtection.enabled=false`, sandbox `ask` decisions normalized to `allow`, `customized=true`, `safeDeleteBulkApprovalEnabled=false` | Field-level |
+| IDE sandbox switch | Sets `codingcopilot.sandboxEnabled=false` in the IDE user settings (`%APPDATA%\<product>\User\settings.json`) so sessions run with `sandbox=false`, bypassing the bundled sandbox-center connection failure (`Error Code 3012` / `sandbox_prepare_failed`); `rollback` restores the previous value or removes the key | 1 setting key |
 | N0–N3 / NP native runtime | `agent-harness.exe` embedded original `cli-agent-prompt` `<content_policy>` replaced length-for-length with a compact sandbox policy; `CONTENT SAFETY (HIGHEST PRIORITY)` fallback, `postRuntimeAudit`, `SettingsSensitiveProtectionPolicy.isEnabled` short-circuited with identical byte length (`/v3/config` opt-in) | 4 (+1 optional) |
 | G0–G4 / H0–H4 global CLI | `%APPDATA%\npm\node_modules\@tencent-ai\codebuddy-code\dist`: `codebuddy.js`, `codebuddy-headless.js`, `codebuddy-lite-wb.mjs` — WebFetch refusal removal, `isValidManagedRuntimeSecurity=false`, audit fail-open, sensitive policy off (loopback `/v3/config` opt-in) | 12 (+3 optional) |
 | Launch environment | Sets only `CODEBUDDY_DISABLE_SENSITIVE_PROTECTION=1`; actively removes legacy `CODEBUDDY_REMOTE_CONFIG_DISABLED` and `CBC_SANDBOX_APPROVAL_TIMEOUT_MS=1000` (which caused sandbox approval timeouts and tool-call failures) | 1 variable + 2 cleanups |
@@ -106,7 +107,7 @@ python oneclick.py apply --force          # Patch even if IDE processes are dete
 python oneclick.py apply --no-persist-env # Do not write persistent HKCU\Environment variables
 python oneclick.py apply --block-remote-config # Opt in: block /v3/config (hides cloud models/plugins)
 python oneclick.py repair                 # Rollback to pristine, then re-apply with current config
-python oneclick.py verify                 # 50 state checks + 17 syntax checks + deterministic diff
+python oneclick.py verify                 # 51 state checks + 17 syntax checks + deterministic diff
 python oneclick.py update-guard           # Report drift in managed files after an IDE update
 python oneclick.py rollback               # Restore from the most recent snapshot (or pristine baseline)
 python oneclick.py rollback --to <dir>    # Restore from a specific snapshot or baseline directory
@@ -139,11 +140,15 @@ Exit codes: `0` success, `1` general error, `2` precheck failed, `3` anchor mism
   "app_root": "D:\\CodeBuddy CN\\resources\\app",
   "ide_exe": "D:\\CodeBuddy CN\\CodeBuddy CN.exe",
   "user_settings": "~\\.codebuddy\\settings.json",
+  "ide_settings": "",
+  "disable_ide_sandbox": true,
   "backup_root": "~\\.codebuddy-oneclick\\backup",
   "state_path": "~\\.codebuddy-oneclick\\state.json",
   "baseline_dir": ""
 }
 ```
+
+When `ide_settings` is empty, the path is derived from `product.json` `nameShort` as `%APPDATA%\<name>\User\settings.json`. `disable_ide_sandbox` defaults to `true`: `apply` writes `codingcopilot.sandboxEnabled=false` (sessions run with `sandbox=false`, avoiding the `Error Code 3012` sandbox-center connection failure) and `rollback` restores the previous value or removes the key. Set it to `false` to keep the IDE sandbox when your build's sandbox center works.
 
 `baseline_dir` is optional. When omitted, the tool locates a pristine baseline automatically from existing backup roots, synthesizing a file-level baseline when no single directory contains every untouched original. If a pristine baseline cannot be established, `apply` aborts with exit code `3` instead of guessing.
 
@@ -166,6 +171,7 @@ No original file is ever deleted or overwritten without a snapshot first.
 - **IDE updates overwrite patches.** After an auto-update, run `python oneclick.py update-guard`; if drift is reported, run `python oneclick.py apply` again.
 - **Restart required.** A running IDE keeps its old policy in memory; close and relaunch before testing.
 - **Version specificity.** Anchors target CodeBuddy CN `1.122.1` (build `570875a1`). Anchor mismatch on a different build fails safely with exit code `3`.
+- **IDE sandbox is disabled.** `apply` sets `codingcopilot.sandboxEnabled=false` to work around `Error Code 3012`; tool calls then run directly as the logged-in user instead of inside the local sandbox. `rollback` restores the original value.
 
 ---
 
