@@ -1113,31 +1113,49 @@ def snapshot_current(cfg: dict, live: dict, stamp: str) -> Path:
     return snap
 
 
-def restore_snapshot(cfg: dict, source: Path | BaselineSource, live: dict) -> list[str]:
+def restore_snapshot(cfg: dict, source: Path | BaselineSource, live: dict,
+                     errors: list | None = None) -> list[str]:
+    """Restore every managed file from a snapshot/baseline.
+
+    Continues past per-file failures (e.g. a locked running binary) and records
+    them in ``errors`` so a partial rollback can never abort silently midway.
+    """
     restored = []
+
+    def _try_restore(fp: Path, data_src: Path) -> None:
+        try:
+            want = data_src.read_bytes()
+            if fp.is_file():
+                try:
+                    if fp.read_bytes() == want:
+                        return  # already identical (e.g. a write that never happened)
+                except OSError:
+                    pass
+            atomic_write(fp, want)
+            restored.append(str(fp))
+        except Exception as ex:  # keep going: one locked file must not skip the rest
+            if errors is not None:
+                errors.append({"file": str(fp), "error": str(ex)})
+
     targets = all_targets(cfg)
     if isinstance(source, BaselineSource):
         for key, src in source.files.items():
             fp = targets.get(key, (None, False))[0]
             if fp is None:
                 fp = Path(cfg["app_root"]) / key
-            atomic_write(fp, src.read_bytes())
-            restored.append(key)
+            _try_restore(fp, src)
         if source.settings and source.settings.is_file():
-            atomic_write(live["user_settings"], source.settings.read_bytes())
-            restored.append(str(live["user_settings"]))
+            _try_restore(live["user_settings"], source.settings)
         return restored
     for key, (fp, _) in targets.items():
         src = source / key
         if not src.is_file() and key.startswith("app/"):
             src = (source / "app" / key[4:]) if (source / "app").is_dir() else (source / key[4:])
         if src.is_file():
-            atomic_write(fp, src.read_bytes())
-            restored.append(key)
+            _try_restore(fp, src)
     us = source / "user" / "settings.json"
     if us.is_file():
-        atomic_write(live["user_settings"], us.read_bytes())
-        restored.append(str(live["user_settings"]))
+        _try_restore(live["user_settings"], us)
     return restored
 
 
@@ -1317,22 +1335,27 @@ def cmd_apply(cfg: dict, args: argparse.Namespace) -> int:
         launchers = write_launchers(cfg, live)
         ver = verify_state(cfg, check_determinism=True)
         if not ver["all_ok"]:
+            rb_errors: list = []
             if snap is not None:
-                restore_snapshot(cfg, snap, live)
+                restore_snapshot(cfg, snap, live, errors=rb_errors)
             user_env_restore(sanitized_env_previous(env_change.get("previous")))
-            report = {"applied": False, "auto_rolled_back": snap is not None,
+            report = {"applied": False, "auto_rolled_back": snap is not None and not rb_errors,
+                      "rollback_errors": rb_errors,
                       "backup_dir": str(snap) if snap else None, "verification": ver}
             report_path(cfg).write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
             print(json.dumps(report, ensure_ascii=False, indent=2), file=sys.stderr)
             return EXIT_VERIFY
     except Exception as ex:
+        rb_errors = []
         try:
             if snap is not None:
-                restore_snapshot(cfg, snap, live)
+                restore_snapshot(cfg, snap, live, errors=rb_errors)
             user_env_restore(sanitized_env_previous(env_change.get("previous")))
-        except Exception:
-            pass
-        print(json.dumps({"applied": False, "auto_rolled_back": snap is not None, "error": str(ex)},
+        except Exception as rb_ex:
+            rb_errors.append({"file": "<rollback>", "error": str(rb_ex)})
+        print(json.dumps({"applied": False,
+                          "auto_rolled_back": snap is not None and not rb_errors,
+                          "rollback_errors": rb_errors, "error": str(ex)},
                          ensure_ascii=False, indent=2), file=sys.stderr)
         return EXIT_ANCHOR
 
@@ -1443,7 +1466,11 @@ def cmd_rollback(cfg: dict, args: argparse.Namespace) -> int:
     else:
         src_label = f"{source.origin}: {source.label}"
 
-    restored = restore_snapshot(cfg, source, live)
+    rb_errors: list = []
+    restored = restore_snapshot(cfg, source, live, errors=rb_errors)
+    if rb_errors:
+        raise RollbackError("Rollback could not restore every file (close the IDE and retry): "
+                            + json.dumps(rb_errors, ensure_ascii=False))
     # Legacy vars from older patch versions are pollution, not the user's original
     # environment: restoring them re-disables remote config and hides cloud models.
     raw_previous = state.get("user_env_previous") or {}
