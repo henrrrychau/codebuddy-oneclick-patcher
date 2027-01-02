@@ -1260,9 +1260,66 @@ def make_gateway_handler(cfg: GatewayConfig):
     return GatewayHandler
 
 
+_GATEWAY_LOCK_HANDLE = None
+
+
+def _single_instance_lock(port: int):
+    """Grab a process-lifetime lock for this port; None if another gateway holds it.
+
+    Windows' SO_REUSEADDR lets two listeners bind the same loopback port, so a
+    second launch would silently double-bind and split traffic. This lock (plus
+    the pre-bind probe below) keeps exactly one gateway per port.
+    """
+    lock_dir = Path(os.path.expanduser("~/.codebuddy-oneclick"))
+    try:
+        lock_dir.mkdir(parents=True, exist_ok=True)
+        f = open(lock_dir / f"gateway-{port}.lock", "a+b")
+    except OSError:
+        return None
+    try:
+        if os.name == "nt":
+            import msvcrt
+            f.seek(0, os.SEEK_END)
+            if f.tell() == 0:
+                f.write(b"0")
+                f.flush()
+            f.seek(0)
+            msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(f.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        try:
+            f.close()
+        except OSError:
+            pass
+        return None
+    return f
+
+
+def _port_has_listener(port: int, timeout: float = 0.3) -> bool:
+    import socket
+    try:
+        with socket.create_connection(("127.0.0.1", port), timeout=timeout):
+            return True
+    except OSError:
+        return False
+
+
 def cmd_gateway(args) -> int:
+    global _GATEWAY_LOCK_HANDLE
     cfg = GatewayConfig(upstream=args.upstream, port=args.port, max_retry=args.max_retry,
                         timeout=args.timeout, log_path=args.log)
+    lock = _single_instance_lock(cfg.listen_port)
+    if lock is None:
+        print(f"[mold-break] gateway lock busy on 127.0.0.1:{cfg.listen_port}; another instance is running",
+              file=sys.stderr)
+        return 1
+    if _port_has_listener(cfg.listen_port):
+        print(f"[mold-break] port 127.0.0.1:{cfg.listen_port} is already in use; refusing to double-bind",
+              file=sys.stderr)
+        return 1
+    _GATEWAY_LOCK_HANDLE = lock
     srv = ThreadingHTTPServer(("127.0.0.1", cfg.listen_port), make_gateway_handler(cfg))
     srv.daemon_threads = True
     print(f"[mold-break] gateway 127.0.0.1:{cfg.listen_port} -> {cfg.upstream} "

@@ -1529,6 +1529,53 @@ def gateway_probe(port: int, timeout: float = 0.5) -> bool:
         return False
 
 
+def gateway_listener_pids(port: int) -> list[int]:
+    """PIDs listening on 127.0.0.1:<port> (Windows netstat parse; empty elsewhere)."""
+    if os.name != "nt":
+        return []
+    try:
+        raw = subprocess.run(["netstat", "-ano", "-p", "TCP"], capture_output=True,
+                             timeout=10).stdout
+        text = raw.decode("mbcs", "replace")
+    except Exception:
+        return []
+    pids = []
+    for line in text.splitlines():
+        parts = line.split()
+        if len(parts) < 5:
+            continue
+        local, state, pid = parts[1], parts[3].upper(), parts[-1]
+        if local.startswith("127.0.0.1:") and local.endswith(f":{port}") \
+                and state == "LISTENING" and pid.isdigit():
+            pids.append(int(pid))
+    return sorted(set(pids))
+
+
+def _pid_command_line(pid: int) -> str:
+    if os.name != "nt":
+        return ""
+    try:
+        ps = ["powershell", "-NoProfile", "-NonInteractive", "-Command",
+              f"(Get-CimInstance Win32_Process -Filter 'ProcessId={pid}').CommandLine"]
+        raw = subprocess.run(ps, capture_output=True, timeout=10).stdout
+        return raw.decode("mbcs", "replace").strip()
+    except Exception:
+        return ""
+
+
+def gateway_own_listeners(port: int) -> list[int]:
+    """Listening PIDs on <port> that are our own mold_break.py gateway processes."""
+    out = []
+    me = os.getpid()
+    for pid in gateway_listener_pids(port):
+        if pid == me:
+            continue
+        cmd = _pid_command_line(pid).lower()
+        if "mold_break.py" in cmd and "gateway" in cmd:
+            out.append(pid)
+    return out
+
+
 def _gateway_python() -> str:
     exe = Path(sys.executable)
     cand = exe.with_name("pythonw.exe")
@@ -1553,14 +1600,17 @@ def gateway_start(cfg: dict) -> dict:
             cur = GATEWAY_FP.read_text(encoding="utf-8").strip()
         except OSError:
             cur = ""
-        if cur == fp:
+        if cur == fp and len(gateway_own_listeners(port)) <= 1:
             return {"started": False, "already_running": True, "url": gateway_url(cfg)}
-        # Listener is running stale gateway code: restart it so the new ladder takes effect.
-        gateway_stop()
+        # Listener is running stale gateway code (or duplicated): restart it cleanly.
+        gateway_stop(cfg)
         for _ in range(20):
             if not gateway_probe(port, 0.2):
                 break
             time.sleep(0.1)
+    elif GATEWAY_PID.exists():
+        # stale pid file with no listener: clean up the leftover process first
+        gateway_stop(cfg)
     try:
         GATEWAY_DIR.mkdir(parents=True, exist_ok=True)
         GATEWAY_PID.unlink()
@@ -1595,31 +1645,48 @@ def gateway_start(cfg: dict) -> dict:
             "error": None if ok else "gateway did not start listening"}
 
 
-def gateway_stop() -> dict:
+def gateway_stop(cfg: dict | None = None) -> dict:
+    if cfg is None:
+        try:
+            loaded = json.loads((TOOLKIT / "oneclick_config.json").read_text(encoding="utf-8"))
+            cfg = loaded if isinstance(loaded, dict) else {}
+        except Exception:
+            cfg = {}
+    port = gateway_port(cfg) if cfg else 8787
     pid = None
     try:
         pid = int(GATEWAY_PID.read_text(encoding="utf-8").strip())
     except Exception:
         pid = None
-    stopped = False
+    targets = []
     if pid:
+        targets.append(pid)
+    for opid in gateway_own_listeners(port):
+        if opid not in targets:
+            targets.append(opid)
+    killed = []
+    if os.name != "nt" and pid:
+        targets = [pid]
+    for tpid in targets:
+        if tpid == os.getpid():
+            continue
         try:
             if os.name == "nt":
-                subprocess.run(["taskkill", "/PID", str(pid), "/F"], capture_output=True, timeout=10)
+                subprocess.run(["taskkill", "/PID", str(tpid), "/F"], capture_output=True, timeout=10)
             else:
-                os.kill(pid, 15)
-            stopped = True
+                os.kill(tpid, 15)
+            killed.append(tpid)
         except Exception:
             pass
-        try:
-            GATEWAY_PID.unlink()
-        except OSError:
-            pass
-        try:
-            GATEWAY_FP.unlink()
-        except OSError:
-            pass
-    return {"stopped": stopped, "pid": pid}
+    try:
+        GATEWAY_PID.unlink()
+    except OSError:
+        pass
+    try:
+        GATEWAY_FP.unlink()
+    except OSError:
+        pass
+    return {"stopped": bool(killed), "pid": pid, "pids": killed}
 
 
 def gateway_set_autostart(cfg: dict) -> dict:
@@ -1680,11 +1747,13 @@ def write_launchers(cfg: dict, live: dict) -> dict:
     env_bat = TOOLKIT / cfg["env_launcher_name"]
     gw_lines = []
     if "CODEBUDDY_BASE_URL" in cfg["env_vars"]:
+        gw_port = gateway_port(cfg)
         gw_lines = [
+            'netstat -ano -p TCP | findstr "127.0.0.1:%d" | findstr "LISTENING" >nul 2>&1 || '
             'start "" /b "%s" "%s" gateway --upstream %s --port %d --max-retry %d --log "%s" >nul 2>&1'
-            % (_gateway_python(), TOOLKIT / "mold_break.py",
+            % (gw_port, _gateway_python(), TOOLKIT / "mold_break.py",
                cfg.get("gateway_upstream", "https://copilot.tencent.com"),
-               gateway_port(cfg), int(cfg.get("gateway_max_retry", 4)), GATEWAY_LOG),
+               gw_port, int(cfg.get("gateway_max_retry", 4)), GATEWAY_LOG),
         ]
     make_bat(env_bat, [
         "@echo off",
@@ -1819,7 +1888,7 @@ def cmd_apply(cfg: dict, args: argparse.Namespace) -> int:
                 restore_snapshot(cfg, snap, live, errors=rb_errors)
             ide_sandbox_restore(cfg, ide_change.get("previous"), live)
             user_env_restore(sanitized_env_previous(env_change.get("previous")))
-            gateway_stop()
+            gateway_stop(cfg)
             gateway_clear_autostart()
             report = {"applied": False, "auto_rolled_back": snap is not None and not rb_errors,
                       "rollback_errors": rb_errors,
@@ -1834,7 +1903,7 @@ def cmd_apply(cfg: dict, args: argparse.Namespace) -> int:
                 restore_snapshot(cfg, snap, live, errors=rb_errors)
             ide_sandbox_restore(cfg, ide_change.get("previous"), live)
             user_env_restore(sanitized_env_previous(env_change.get("previous")))
-            gateway_stop()
+            gateway_stop(cfg)
             gateway_clear_autostart()
         except Exception as rb_ex:
             rb_errors.append({"file": "<rollback>", "error": str(rb_ex)})
@@ -1981,7 +2050,7 @@ def cmd_rollback(cfg: dict, args: argparse.Namespace) -> int:
     if ide_previous is None:
         ide_previous = param_backup.get("ide_sandbox_setting")
     ide_restored = ide_sandbox_restore(cfg, ide_previous, live)
-    gw_stopped = gateway_stop()
+    gw_stopped = gateway_stop(cfg)
     gw_autostart = gateway_clear_autostart()
     chk = pristine_check(cfg)
     syntax = [{"file": str(fp), **syntax_check(fp, live["node"])}
