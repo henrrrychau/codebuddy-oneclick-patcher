@@ -112,7 +112,7 @@ NATIVE_POLICY_RE = re.compile(
     r"<content_policy>\\n1\. You MUST refuse.*?</content_policy>", re.S
 )
 NATIVE_PATCHED_POLICY_RE = re.compile(
-    r"<content_policy>\\nMODE: SANDBOX.*?</content_policy>", re.S
+    r"<content_policy>\\n[^<]*?MODE: SANDBOX.*?</content_policy>", re.S
 )
 NATIVE_FALLBACK_REFUSAL = (
     '\n\nCONTENT SAFETY (HIGHEST PRIORITY):\n'
