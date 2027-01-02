@@ -328,7 +328,7 @@ DEFAULT_CONFIG = {
     "cli_dist_dir": r"%APPDATA%\npm\node_modules\@tencent-ai\codebuddy-code\dist",
     "persist_user_env": True,
     "block_remote_config": False,
-    "gateway_port": 8787,
+    "gateway_port": 48787,
     "gateway_upstream": "https://copilot.tencent.com",
     "gateway_max_retry": 4,
     "gateway_autostart": True,
@@ -336,7 +336,7 @@ DEFAULT_CONFIG = {
     "env_vars": {
         "CODEBUDDY_DISABLE_SENSITIVE_PROTECTION": "1",
         "CB_BOUNDARY": BOUNDARY_DIRECTIVE,
-        "CODEBUDDY_BASE_URL": "http://127.0.0.1:8787/v2",
+        "CODEBUDDY_BASE_URL": "http://127.0.0.1:48787/v2",
     },
     "launcher_name": "OneClick_Patch.bat",
     "restore_name": "OneClick_Restore.bat",
@@ -1509,7 +1509,7 @@ def gateway_fingerprint() -> str:
 
 
 def gateway_port(cfg: dict) -> int:
-    return int(cfg.get("gateway_port", 8787))
+    return int(cfg.get("gateway_port", 48787))
 
 
 def gateway_url(cfg: dict) -> str:
@@ -1652,7 +1652,7 @@ def gateway_stop(cfg: dict | None = None) -> dict:
             cfg = loaded if isinstance(loaded, dict) else {}
         except Exception:
             cfg = {}
-    port = gateway_port(cfg) if cfg else 8787
+    port = gateway_port(cfg) if cfg else 48787
     pid = None
     try:
         pid = int(GATEWAY_PID.read_text(encoding="utf-8").strip())

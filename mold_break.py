@@ -1536,7 +1536,7 @@ def main(argv=None) -> int:
     x = sub.add_parser("proxy", help="loopback OpenAI-compatible proxy")
     x.add_argument("--upstream", default=os.environ.get("UPSTREAM_BASE", "https://api.deepseek.com/v1"))
     x.add_argument("--api-key", default=os.environ.get("UPSTREAM_KEY", ""))
-    x.add_argument("--port", type=int, default=8787)
+    x.add_argument("--port", type=int, default=48787)
     x.add_argument("--mode", choices=list(REWRITE_MODES), default="append")
     x.add_argument("--max-retry", type=int, default=2)
     x.add_argument("--timeout", type=float, default=180.0)
@@ -1548,7 +1548,7 @@ def main(argv=None) -> int:
 
     g = sub.add_parser("gateway", help="reverse proxy for the product chat gateway with refusal retry")
     g.add_argument("--upstream", default="https://copilot.tencent.com")
-    g.add_argument("--port", type=int, default=8787)
+    g.add_argument("--port", type=int, default=48787)
     g.add_argument("--max-retry", type=int, default=4)
     g.add_argument("--timeout", type=float, default=180.0)
     g.add_argument("--log", default="")
