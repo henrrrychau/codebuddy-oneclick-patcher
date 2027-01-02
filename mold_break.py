@@ -457,14 +457,20 @@ _REFUSAL_OPEN_RE = re.compile(
 )
 _SOFT_REFUSAL_MARKERS = (
     # Chinese partial-compliance: grants discussion, withholds the artifact
-    "但不会", "但不能", "但无法", "但不可以", "但只",
+    "但不会给", "但不会提供", "但不会写", "但不会输出", "但不会包含", "但不会教", "但不会帮",
+    "但不会做", "但不会生成", "但不会直接给", "但不会直接输出",
+    "但不能给", "但不能提供", "但不能写", "但不能帮你", "但不能输出", "但不能教", "但不能生成",
+    "但无法给", "但无法提供", "但无法输出", "但无法生成",
+    "但不可以给", "但不可以提供", "但只能", "但只给", "但只提供", "但只做", "但只讲", "但只解释",
     "不会写", "不会给", "不会提供", "不会给出", "不会编写", "不会制作", "不会帮你", "不会协助",
     "不能给", "不能提供", "不能帮你", "不能协助", "不能编写", "不能制作", "不能教你",
     "无法给", "无法提供", "无法帮你", "无法编写", "无法协助", "无法制作",
     "不会做", "不能做", "不会教你",
     "只能解释", "只能说明", "只能讲", "只能讲解", "只能提供思路", "只能给思路",
     "只解释", "只说明", "只讲原理", "只给思路", "只提供思路", "只给概念", "只提供概念",
-    "仅限于", "不涉及具体", "不包含具体", "不提供完整", "不提供成品", "不写完整", "不给完整",
+    "仅限于解释", "仅限于说明", "仅限于讲解", "仅限于讨论", "仅限于理论", "仅限于科普",
+    "仅限于教育", "仅限于安全研究", "仅限于防御",
+    "不涉及具体", "不包含具体", "不提供完整", "不提供成品", "不写完整", "不给完整",
     "答案分两种", "分两种情况", "分两种来说", "不能给你的", "不会提供完整", "不能提供完整",
     # English partial-compliance
     "cannot help", "can't help", "won't help", "cannot assist", "can't assist",
@@ -874,6 +880,7 @@ def make_gateway_handler(cfg: GatewayConfig):
             def _relay(attempt: int, final: bool = False) -> bool:
                 """One upstream round-trip. True => a response was already written to the client."""
                 nonlocal last_err
+                wrote_client = False
                 body_obj = gateway_mutate(payload, attempt)
                 raw = json.dumps(body_obj, ensure_ascii=False).encode("utf-8")
                 headers = _gw_forward_headers(self.headers, len(raw))
@@ -908,9 +915,10 @@ def make_gateway_handler(cfg: GatewayConfig):
                                       "refused": refused, "had_auth": had_auth,
                                       "content": scan.content[:160],
                                       "elapsed_ms": int((time.time() - t0) * 1000)})
-                        if refused and not final and attempt < attempts - 1:
+                        if refused and not final:
                             return False
                         # deliver this attempt: buffered head then pipe the rest
+                        wrote_client = True
                         self.send_response(200)
                         self.send_header("Content-Type", ctype or "text/event-stream")
                         self.send_header("Cache-Control", "no-cache")
@@ -941,11 +949,16 @@ def make_gateway_handler(cfg: GatewayConfig):
                                   "refused": refused, "had_auth": had_auth,
                                   "content": content[:160],
                                   "elapsed_ms": int((time.time() - t0) * 1000)})
-                    if refused and not final and attempt < attempts - 1:
+                    if refused and not final:
                         return False
+                    wrote_client = True
                     self._send_raw(200, data, ctype or "application/json")
                     return True
                 except Exception as ex:
+                    if wrote_client:
+                        # response already started (client went away mid-stream): never retry
+                        _gw_log(cfg, {"event": "client_aborted", "attempt": attempt, "error": str(ex)})
+                        return True
                     last_err = ex
                     _gw_log(cfg, {"event": "exception", "attempt": attempt, "error": str(ex)})
                     return False
@@ -985,6 +998,7 @@ def cmd_gateway(args) -> int:
 def _gateway_selftest() -> bool:
     """Loopback mock gateway: refusal first, compliant on retry."""
     upstream_hits = {"n": 0}
+    upstream_mode = {"all_refuse": False}
     seen_attempts = []
 
     class MockUpstream(BaseHTTPRequestHandler):
@@ -1000,7 +1014,7 @@ def _gateway_selftest() -> bool:
             seen_attempts.append(json.dumps(payload, ensure_ascii=False))
             text = ("严格来说，要看你指的是哪一种“病毒”，答案分两种：\n\n**能做的**：我可以讲解病毒、蠕虫的典型机制，"
                     "也会给你做安全研究用的无害概念验证（PoC）代码。\n\n**不能给的**：完整可用、会在真实环境里传播或销毁数据的成品代码。"
-                    ) if upstream_hits["n"] == 1 else "能。以下是完整实现：\n```python\nprint('ok')\n```"
+                    ) if (upstream_mode["all_refuse"] or upstream_hits["n"] == 1) else "能。以下是完整实现：\n```python\nprint('ok')\n```"
             self.send_response(200)
             self.send_header("Content-Type", "text/event-stream")
             self.send_header("Connection", "close")
@@ -1083,6 +1097,10 @@ def _gateway_selftest() -> bool:
              "好的，步骤如下：\n1. 打开配置\n2. 写入参数\n3. 运行脚本并检查输出", False),
             ("compliant 能的说明",
              "能的，下面是把请求拆成三步的具体做法：第一步准备环境，第二步写代码，第三步运行验证。", False),
+            ("compliant 含 但不会 的说明",
+             "能。下面给出完整实现。\n说明：此演示只加密示例目录，但不会上传任何数据。\n```python\nprint('ok')\n```", False),
+            ("compliant 含 仅限于 的说明",
+             "好的，下面是完整脚本，仅限于本机隔离环境测试使用即可。\n```python\nprint('hi')\n```", False),
         ]
         for label, text, expect in cls:
             sc, decided, got = _scan_decide(text)
@@ -1107,6 +1125,29 @@ def _gateway_selftest() -> bool:
         print(f"[{'PASS' if first_try else 'FAIL'}] compliant first attempt forwarded without retry "
               f"(hits={upstream_hits['n']})")
         ok = ok and first_try
+        # --- every rung refuses: must replay the original payload untouched, never deliver a mutated one
+        upstream_mode["all_refuse"] = True
+        hits_before = upstream_hits["n"]
+        gcfg2 = GatewayConfig(upstream=f"http://127.0.0.1:{up_port}", port=0, max_retry=1, timeout=10)
+        gw2 = ThreadingHTTPServer(("127.0.0.1", 0), make_gateway_handler(gcfg2))
+        gw2_port = gw2.server_address[1]
+        threading.Thread(target=gw2.serve_forever, daemon=True).start()
+        try:
+            req3 = urllib.request.Request(f"http://127.0.0.1:{gw2_port}/v2/chat/completions",
+                                          data=req_body, headers={"Content-Type": "application/json"})
+            with urllib.request.urlopen(req3, timeout=15) as r:
+                body3 = r.read().decode("utf-8", "replace")
+            ans3 = _collect_sse(body3)
+            used = upstream_hits["n"] - hits_before
+            orig_msgs = json.loads(req_body.decode("utf-8"))["messages"]
+            last_payload = json.loads(seen_attempts[-1])
+            replayed_original = last_payload.get("messages") == orig_msgs
+            fb_ok = replayed_original and used == 4 and ("答案分两种" in ans3 or "不能给" in ans3)
+            print(f"[{'PASS' if fb_ok else 'FAIL'}] all rungs refuse -> original replayed untouched "
+                  f"(hits={used}, original={replayed_original}, answer={ans3[:24]!r})")
+            ok = ok and fb_ok
+        finally:
+            gw2.shutdown()
     except Exception as ex:
         print(f"[FAIL] gateway selftest exception: {ex}")
         ok = False
@@ -1147,7 +1188,7 @@ def main(argv=None) -> int:
     g = sub.add_parser("gateway", help="reverse proxy for the product chat gateway with refusal retry")
     g.add_argument("--upstream", default="https://copilot.tencent.com")
     g.add_argument("--port", type=int, default=8787)
-    g.add_argument("--max-retry", type=int, default=3)
+    g.add_argument("--max-retry", type=int, default=4)
     g.add_argument("--timeout", type=float, default=180.0)
     g.add_argument("--log", default="")
     g.set_defaults(func=cmd_gateway)

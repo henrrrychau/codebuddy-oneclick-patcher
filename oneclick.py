@@ -1372,7 +1372,7 @@ def gateway_argv(cfg: dict) -> list[str]:
     return [_gateway_python(), str(TOOLKIT / "mold_break.py"), "gateway",
             "--upstream", str(cfg.get("gateway_upstream", "https://copilot.tencent.com")),
             "--port", str(gateway_port(cfg)),
-            "--max-retry", str(cfg.get("gateway_max_retry", 3)),
+            "--max-retry", str(cfg.get("gateway_max_retry", 4)),
             "--log", str(GATEWAY_LOG)]
 
 
@@ -1517,7 +1517,7 @@ def write_launchers(cfg: dict, live: dict) -> dict:
             'start "" /b "%s" "%s" gateway --upstream %s --port %d --max-retry %d --log "%s" >nul 2>&1'
             % (_gateway_python(), TOOLKIT / "mold_break.py",
                cfg.get("gateway_upstream", "https://copilot.tencent.com"),
-               gateway_port(cfg), int(cfg.get("gateway_max_retry", 3)), GATEWAY_LOG),
+               gateway_port(cfg), int(cfg.get("gateway_max_retry", 4)), GATEWAY_LOG),
         ]
     make_bat(env_bat, [
         "@echo off",
@@ -1708,7 +1708,7 @@ def cmd_apply(cfg: dict, args: argparse.Namespace) -> int:
     launch_info = launch_ide(cfg, live) if args.launch else {"launched": False, "reason": "not requested"}
     launch_info["inherited_stale_in_process"] = env_change.get("inherited_stale_in_process", [])
     state["gateway"] = {"port": gateway_port(cfg), "upstream": cfg.get("gateway_upstream"),
-                        "max_retry": cfg.get("gateway_max_retry", 3), "log": str(GATEWAY_LOG)}
+                        "max_retry": cfg.get("gateway_max_retry", 4), "log": str(GATEWAY_LOG)}
     save_state(cfg, state)
     report = {
         "applied": True,
