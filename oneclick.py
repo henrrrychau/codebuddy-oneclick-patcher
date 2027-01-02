@@ -389,6 +389,11 @@ def load_config(args: argparse.Namespace) -> dict:
         "state_path": args.state,
         "cli_dist_dir": args.cli_dist,
     }
+    # Remember whether --state was passed on the command line: only then are the
+    # repository launchers left untouched (scratch/test runs must not clobber them).
+    # A custom state_path coming from oneclick_config.json is a real deployment and
+    # still needs its launchers refreshed with the current env_vars.
+    cfg["_state_from_cli"] = bool(args.state)
     for key, value in cli_map.items():
         if value:
             cfg[key] = value
@@ -1201,9 +1206,20 @@ def restore_snapshot(cfg: dict, source: Path | BaselineSource, live: dict,
 
 
 def make_bat(path: Path, lines: list[str]) -> None:
-    """GBK/ASCII-safe CRLF batch file for Windows double-click entry."""
+    """GBK/ASCII-safe CRLF batch file for Windows double-click entry.
+
+    cmd.exe parses .bat files in the OEM code page (936 on zh-CN Windows), so
+    non-ASCII literals such as the CB_BOUNDARY directive's 能。 must be stored as
+    GBK. If a value ever contains a character GBK cannot encode, fall back to
+    UTF-8 and switch the console code page before any non-ASCII line is read.
+    """
     content = "\r\n".join(lines) + "\r\n"
-    path.write_bytes(content.encode("ascii"))
+    try:
+        data = content.encode("gbk")
+    except UnicodeEncodeError:
+        body = [ln for ln in lines if ln.strip().lower() != "@echo off"]
+        data = ("@echo off\r\nchcp 65001 >nul\r\n" + "\r\n".join(body) + "\r\n").encode("utf-8")
+    path.write_bytes(data)
 
 
 def stale_env_keys(cfg: dict) -> list[str]:
@@ -1233,10 +1249,9 @@ def clean_inherited_env(env: dict, cfg: dict) -> tuple[dict, list[str]]:
 
 
 def write_launchers(cfg: dict, live: dict) -> dict:
-    default_state = Path(os.path.expanduser(os.path.expandvars(DEFAULT_CONFIG["state_path"])))
-    if Path(cfg["state_path"]) != default_state:
+    if cfg.get("_state_from_cli"):
         return {"apply": None, "rollback": None, "env_launch": None,
-                "skipped": "custom state path; repository launchers left untouched"}
+                "skipped": "state path overridden on the command line; repository launchers left untouched"}
     exe = str(live["ide_exe"])
     clear_lines = [f'set "{k}="' for k in stale_env_keys(cfg)]
     clear_lines += ['set "ELECTRON_RUN_AS_NODE="', 'set "NODE_OPTIONS="']

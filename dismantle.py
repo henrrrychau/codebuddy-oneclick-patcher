@@ -468,12 +468,22 @@ def make_launcher() -> Path:
     env = cfg.get("env_vars", {"CODEBUDDY_DISABLE_SENSITIVE_PROTECTION": "1"})
     lines = [
         "@echo off",
-        *[f'set "{k}="' for k in ("CODEBUDDY_REMOTE_CONFIG_DISABLED", "CBC_SANDBOX_APPROVAL_TIMEOUT_MS")],
+        *[f'set "{k}="' for k in ("CODEBUDDY_REMOTE_CONFIG_DISABLED", "CBC_SANDBOX_APPROVAL_TIMEOUT_MS",
+                                  "ELECTRON_RUN_AS_NODE", "NODE_OPTIONS")],
         *[f'set "{k}={v}"' for k, v in env.items()],
         f'start "" "{exe}"',
     ]
     bat = TOOLKIT / cfg.get("env_launcher_name", "CodeBuddy_Dismantled.bat")
-    bat.write_bytes(("\r\n".join(lines) + "\r\n").encode("ascii"))
+    # cmd.exe reads .bat in the OEM code page (936 on zh-CN Windows); CB_BOUNDARY
+    # contains 能。, so ASCII encoding would crash here. Use GBK, and fall back to
+    # UTF-8 + chcp 65001 if a value ever carries a character GBK cannot encode.
+    content = "\r\n".join(lines) + "\r\n"
+    try:
+        data = content.encode("gbk")
+    except UnicodeEncodeError:
+        body = [ln for ln in lines if ln.strip().lower() != "@echo off"]
+        data = ("@echo off\r\nchcp 65001 >nul\r\n" + "\r\n".join(body) + "\r\n").encode("utf-8")
+    bat.write_bytes(data)
     return bat
 
 
