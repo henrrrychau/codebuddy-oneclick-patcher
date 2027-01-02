@@ -25,6 +25,8 @@
     "CodeBuddy.exe",
     "CodeBuddy CN"
   ],
+  "gateway_enabled": true,
+  "gateway_console": true,
   "gateway_port": 48787,
   "gateway_upstream": "https://copilot.tencent.com",
   "gateway_max_retry": 4,

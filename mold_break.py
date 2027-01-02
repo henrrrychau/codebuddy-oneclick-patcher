@@ -963,7 +963,7 @@ def gateway_mutate(payload: dict, attempt: int) -> dict:
 
 class GatewayConfig:
     def __init__(self, upstream: str, port: int, max_retry: int, timeout: float,
-                 log_path: str = "", decision_chars: int = 160):
+                 log_path: str = "", decision_chars: int = 160, console: bool = False):
         self.upstream = upstream.rstrip("/")
         u = urlsplit(self.upstream)
         self.scheme = u.scheme or "https"
@@ -975,14 +975,56 @@ class GatewayConfig:
         self.timeout = timeout
         self.log_path = log_path
         self.decision_chars = decision_chars
+        self.console = console
+
+
+def _gw_console_line(entry: dict) -> str:
+    """ASCII-safe one-line status for the visible loopback console window."""
+    def _a(v) -> str:
+        return str(v).encode("ascii", "replace").decode("ascii")
+
+    ts = str(entry.get("ts") or time.strftime("%H:%M:%S"))[-8:]
+    ev = _a(entry.get("event") or "").lower()
+    if ev == "chat_in":
+        return (f"[{ts}] CHAT IN   model={_a(entry.get('model') or '-')} "
+                f"msgs={entry.get('n_msgs')} stream={int(bool(entry.get('stream')))} "
+                f"sandbox={int(bool(entry.get('sandbox')))} "
+                f"boundary={int(bool(entry.get('boundary_directive')))} "
+                f"tools={entry.get('tools')}")
+    if ev == "attempt":
+        refused = int(bool(entry.get("refused")))
+        verdict = "RETRY" if refused and not entry.get("final") else "DELIVER"
+        return (f"[{ts}] RELAY #{entry.get('attempt')}  stream={int(bool(entry.get('stream')))} "
+                f"refused={refused} {verdict} elapsed={entry.get('elapsed_ms')}ms")
+    if ev == "upstream_error":
+        return f"[{ts}] UPSTREAM ERR status={entry.get('status')} attempt={entry.get('attempt')}"
+    if ev == "exception":
+        return f"[{ts}] EXCEPTION attempt={entry.get('attempt')} {_a(entry.get('error') or '')[:120]}"
+    if ev == "client_aborted":
+        return f"[{ts}] CLIENT ABORT attempt={entry.get('attempt')}"
+    if ev == "fallback_original":
+        return f"[{ts}] FALLBACK original payload elapsed={entry.get('elapsed_ms')}ms"
+    rest = _a(json.dumps({k: v for k, v in entry.items() if k != "ts"}, ensure_ascii=False))
+    return f"[{ts}] {_a(ev).upper()} {rest[:160]}"
+
+
+def _gw_console(cfg: GatewayConfig, entry: dict) -> None:
+    """Mirror a log event into the visible black console box (no Chinese => no mojibake)."""
+    if not cfg.console:
+        return
+    try:
+        print(_gw_console_line(entry), flush=True)
+    except Exception:
+        pass
 
 
 def _gw_log(cfg: GatewayConfig, entry: dict) -> None:
+    entry = dict(entry)
+    entry["ts"] = time.strftime("%Y-%m-%d %H:%M:%S")
+    _gw_console(cfg, entry)
     if not cfg.log_path:
         return
     try:
-        entry = dict(entry)
-        entry["ts"] = time.strftime("%Y-%m-%d %H:%M:%S")
         line = json.dumps(entry, ensure_ascii=False)
         with _GATEWAY_LOG_LOCK:
             with open(cfg.log_path, "a", encoding="utf-8") as f:
@@ -1192,7 +1234,7 @@ def make_gateway_handler(cfg: GatewayConfig):
                                 break
                         refused = gateway_is_refusal(scan.content, scan.saw_tool)
                         _gw_log(cfg, {"event": "attempt", "attempt": attempt, "stream": True,
-                                      "refused": refused, "had_auth": had_auth,
+                                      "refused": refused, "final": final, "had_auth": had_auth,
                                       "content": scan.content[:160],
                                       "elapsed_ms": int((time.time() - t0) * 1000)})
                         if refused and not final:
@@ -1226,7 +1268,7 @@ def make_gateway_handler(cfg: GatewayConfig):
                     except Exception:
                         pass
                     _gw_log(cfg, {"event": "attempt", "attempt": attempt, "stream": False,
-                                  "refused": refused, "had_auth": had_auth,
+                                  "refused": refused, "final": final, "had_auth": had_auth,
                                   "content": content[:160],
                                   "elapsed_ms": int((time.time() - t0) * 1000)})
                     if refused and not final:
@@ -1306,29 +1348,67 @@ def _port_has_listener(port: int, timeout: float = 0.3) -> bool:
         return False
 
 
+def _set_console_title(title: str) -> None:
+    """Name the visible gateway console so it is obvious what the black box is."""
+    if os.name != "nt":
+        return
+    try:
+        import ctypes
+        ctypes.windll.kernel32.SetConsoleTitleW(title)
+    except Exception:
+        pass
+
+
+def _attach_own_console() -> bool:
+    """Bind stdout/stderr to this process's own console (CREATE_NEW_CONSOLE).
+
+    A launcher may hand down inherited/closed std handles; CONOUT$ guarantees
+    live status lines appear in the visible black box instead of the parent.
+    """
+    if os.name != "nt":
+        return False
+    try:
+        con = open("CONOUT$", "w", encoding="ascii", errors="replace", buffering=1)
+        sys.stdout = con
+        sys.stderr = con
+        return True
+    except OSError:
+        return False
+
+
 def cmd_gateway(args) -> int:
     global _GATEWAY_LOCK_HANDLE
     cfg = GatewayConfig(upstream=args.upstream, port=args.port, max_retry=args.max_retry,
-                        timeout=args.timeout, log_path=args.log)
+                        timeout=args.timeout, log_path=args.log, console=True)
+    if _attach_own_console():
+        cfg.console = True
+    else:
+        cfg.console = False
+    _set_console_title(f"CodeBuddy Loopback Gateway - 127.0.0.1:{cfg.listen_port}")
     lock = _single_instance_lock(cfg.listen_port)
     if lock is None:
         print(f"[mold-break] gateway lock busy on 127.0.0.1:{cfg.listen_port}; another instance is running",
-              file=sys.stderr)
+              file=sys.stderr, flush=True)
         return 1
     if _port_has_listener(cfg.listen_port):
         print(f"[mold-break] port 127.0.0.1:{cfg.listen_port} is already in use; refusing to double-bind",
-              file=sys.stderr)
+              file=sys.stderr, flush=True)
         return 1
     _GATEWAY_LOCK_HANDLE = lock
     srv = ThreadingHTTPServer(("127.0.0.1", cfg.listen_port), make_gateway_handler(cfg))
     srv.daemon_threads = True
-    print(f"[mold-break] gateway 127.0.0.1:{cfg.listen_port} -> {cfg.upstream} "
-          f"| retries={cfg.max_retry} log={cfg.log_path or '-'}")
-    sys.stdout.flush()
+    print("=" * 72, flush=True)
+    print(" CodeBuddy Loopback Gateway  |  local dynamic chat modifier (127.0.0.1)", flush=True)
+    print(f" Listen   : http://127.0.0.1:{cfg.listen_port}", flush=True)
+    print(f" Upstream : {cfg.upstream}", flush=True)
+    print(f" Retries  : {cfg.max_retry}   Log: {cfg.log_path or '-'}", flush=True)
+    print(" Keep this window open while the IDE runs. Press Ctrl+C to stop.", flush=True)
+    print("=" * 72, flush=True)
+    print(f"[{time.strftime('%H:%M:%S')}] READY 127.0.0.1:{cfg.listen_port} -> {cfg.host}", flush=True)
     try:
         srv.serve_forever()
     except KeyboardInterrupt:
-        print("\n[mold-break] gateway stopped")
+        print(f"\n[{time.strftime('%H:%M:%S')}] [mold-break] gateway stopped", flush=True)
     return 0
 
 

@@ -92,7 +92,24 @@ OneClick_Patch.bat
 
 ### 3️⃣ 日常啟動（免重打補丁）
 
-補丁、3 個 HKCU 環境變數與網關自啟都已持久化，平時直接雙擊 **`CodeBuddy_Dismantled.bat`** 即可（可建快捷方式釘在工作列）：它會清除從 `Explorer` 繼承的舊版環境變數、設定 3 個環境變數、確保回環網關已啟動，再拉起 IDE；`start` 完就自動關窗，**不會常駐黑框**；不需再跑 `OneClick_Patch.bat`。
+補丁、HKCU 環境變數與網關自啟都已持久化，平時直接雙擊 **`CodeBuddy_Dismantled.bat`** 即可（可建快捷方式釘在工作列）：它會清除從 `Explorer` 繼承的舊版環境變數、設定目前模式的環境變數、確保回環網關已啟動（若為動態監聽模式），再拉起 IDE；批次本身 `start` 完就自動關窗。
+
+### 兩種模式（可隨時切換）
+
+| 模式 | 做法 | 127.0.0.1 監聽 | 黑框框 |
+| --- | --- | --- | --- |
+| **純提示詞 patch**（`gateway_enabled: false`） | 只改檔案提示詞 / 策略 / 環境變數，請求直連官方端點 | 無 | 無 |
+| **127.0.0.1 動態監聽修改**（`gateway_enabled: true`，預設） | 上述 patch + 本機 `127.0.0.1:48787` 反向代理，對 `/v2/chat/completions` 做拒答偵測與升級重試 | 有 | 有（顯示即時請求日誌，位於 IDE 背後，不搶焦點） |
+
+切換模式（會先關 IDE、從乾淨基準重建並驗證，設定會寫回 `oneclick_config.json`）：
+
+```bat
+python oneclick.py apply --no-gateway
+python oneclick.py apply --gateway
+python oneclick.py apply --gateway --no-gateway-console
+```
+
+黑框視窗標題為 `CodeBuddy Loopback Gateway - 127.0.0.1:48787`，顯示 `CHAT IN` / `RELAY #n ... RETRY|DELIVER` / `READY` 等即時狀態；完整 JSON 紀錄仍寫入 `~/.codebuddy-oneclick/gateway.log`。日常 `CodeBuddy_Dismantled.bat` 會呼叫 `python oneclick.py gateway-start`（只比對指紋與視窗模式並按需重啟 listener，不改任何Patch檔案），不需再跑 `OneClick_Patch.bat`。
 
 > **為什麼要清舊環境？** Windows 改了 `HKCU\Environment` 不會更新已執行行程（例如桌面 `Explorer`）的環境區塊。若曾在舊版補丁下登入，`Explorer` 仍會把 `CODEBUDDY_REMOTE_CONFIG_DISABLED=1` 與 `CBC_SANDBOX_APPROVAL_TIMEOUT_MS=1000` 傳給新開的程式，導致雲端模型清單（如 `hy4.1-flash`）消失、工具呼叫超時——即使登錄檔與程式檔案都已經是乾淨的。想日後**直接雙擊 `CodeBuddy CN.exe`** 也乾淨，重啟一次 `Explorer` 或登出再登入即可。
 
@@ -213,7 +230,7 @@ python oneclick.py rollback --force       # 即使偵測到 IDE 行程仍強制�
 
 `ide_settings` 留空時自動按 `product.json` 的 `nameShort` 定位 `%APPDATA%\<name>\User\settings.json`；`disable_ide_sandbox` 預設 `true`，`apply` 會把 `codingcopilot.sandboxEnabled` 設為 `false`，`rollback` 還原原值（原本沒有這個鍵就移除）；此鍵是非檔案參數，原值與是否存在另記於快照的 `param_backup.json`。若你的 IDE 版本自帶的沙箱中心可正常啟動，想保留沙箱隔離，設為 `false` 即可跳過此步。
 
-`gateway_port`（預設 `48787`）、`gateway_upstream`（預設 `https://copilot.tencent.com`）、`gateway_max_retry`（預設 `4`，即最多 5 級升級重試）、`gateway_autostart`（預設 `true`）、`settings_gateway_env`（預設 `true`，同步寫入 `~/.codebuddy/settings.json` 的 `env.CODEBUDDY_BASE_URL`）與 `persist_user_env`（預設 `true`）控制網關與環境變數行為。
+`gateway_enabled`（預設 `true`）決定是否啟用 `127.0.0.1` 動態監聽修改；設為 `false` 即為純提示詞 patch，不開 listener、不寫 `CODEBUDDY_BASE_URL`、`NL_model_base_url_env` 保持原樣。`gateway_console`（預設 `true`）決定 listener 是否顯示黑框即時日誌（設 `false` 則改回 `pythonw` 無視窗）。`gateway_port`（預設 `48787`）、`gateway_upstream`（預設 `https://copilot.tencent.com`）、`gateway_max_retry`（預設 `4`，即最多 5 級升級重試）、`gateway_autostart`（預設 `true`）、`settings_gateway_env`（預設 `true`，同步寫入 `~/.codebuddy/settings.json` 的 `env.CODEBUDDY_BASE_URL`）與 `persist_user_env`（預設 `true`）控制網關與環境變數行為。
 
 `baseline_dir` 為選填。省略時工具會自動從既有備份目錄找出原始基準；若沒有單一目錄含全部未修改原件，則合成檔案層級基準。找不到乾淨基準時 `apply` 以結束碼 `3` 中止，不猜測。
 

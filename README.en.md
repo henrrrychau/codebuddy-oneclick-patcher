@@ -91,7 +91,24 @@ OneClick_Restore.bat
 
 ### Daily launch (no re-patching)
 
-The file patches, three HKCU environment variables and the gateway autostart are persistent — you do **not** need to re-run `OneClick_Patch.bat` to start the IDE. Double-click **`CodeBuddy_Dismantled.bat`** (or pin a shortcut to it): it clears legacy environment variables inherited from `Explorer`, sets the three environment variables, makes sure the loopback gateway is running, then starts the IDE and exits immediately — no lingering console window.
+The file patches, HKCU environment variables and gateway autostart are persistent — you do **not** need to re-run `OneClick_Patch.bat` to start the IDE. Double-click **`CodeBuddy_Dismantled.bat`** (or pin a shortcut to it): it clears legacy environment variables inherited from `Explorer`, sets the current mode's environment variables, makes sure the loopback gateway is running (in loopback mode), then starts the IDE and exits immediately.
+
+### Two selectable modes
+
+| Mode | What it does | 127.0.0.1 listener | Console box |
+| --- | --- | --- | --- |
+| **Prompt-only patch** (`gateway_enabled: false`) | File prompt/policy/env patches only; requests go straight to the vendor endpoint | None | None |
+| **127.0.0.1 dynamic modifier** (`gateway_enabled: true`, default) | Above patches plus a local `127.0.0.1:48787` reverse proxy that detects refusals and escalates retries on `/v2/chat/completions` | Yes | Yes (live request log, sits behind the IDE without stealing focus) |
+
+Switch modes with the IDE closed (the config file is updated so daily launchers stay in sync):
+
+```bat
+python oneclick.py apply --no-gateway
+python oneclick.py apply --gateway
+python oneclick.py apply --gateway --no-gateway-console
+```
+
+The console window is titled `CodeBuddy Loopback Gateway - 127.0.0.1:48787` and prints live `CHAT IN` / `RELAY #n ... RETRY|DELIVER` / `READY` lines; full JSON records still go to `~/.codebuddy-oneclick/gateway.log`. `CodeBuddy_Dismantled.bat` calls `python oneclick.py gateway-start` (checks fingerprint + console mode and restarts the listener only when needed, without modifying any patch files).
 
 > **Why clear inherited env?** Updating `HKCU\Environment` does not refresh the environment block of already-running processes such as `Explorer`. After logging in under an older patch version, `Explorer` keeps passing `CODEBUDDY_REMOTE_CONFIG_DISABLED=1` and `CBC_SANDBOX_APPROVAL_TIMEOUT_MS=1000` to newly launched apps, hiding server-delivered models (e.g. `hy4.1-flash`) and causing tool-call timeouts even when the registry and patched files are clean. To make direct double-clicks of `CodeBuddy CN.exe` clean too, restart `Explorer` or sign out and back in once.
 
@@ -156,7 +173,7 @@ Exit codes: `0` success, `1` general error, `2` precheck failed, `3` anchor mism
 
 When `ide_settings` is empty, the path is derived from `product.json` `nameShort` as `%APPDATA%\<name>\User\settings.json`. `disable_ide_sandbox` defaults to `true`: `apply` writes `codingcopilot.sandboxEnabled=false` (sessions run with `sandbox=false`, avoiding the `Error Code 3012` sandbox-center connection failure) and `rollback` restores the previous value or removes the key; the original value and existence are also recorded in the snapshot's `param_backup.json`. Set it to `false` to keep the IDE sandbox when your build's sandbox center works.
 
-`gateway_port` (default `48787`), `gateway_upstream` (default `https://copilot.tencent.com`), `gateway_max_retry` (default `4`, giving up to 5 escalation rungs), `gateway_autostart` (default `true`), `settings_gateway_env` (default `true`; also writes `env.CODEBUDDY_BASE_URL` in `~/.codebuddy/settings.json`) and `persist_user_env` (default `true`) control the gateway and environment behaviour.
+`gateway_enabled` (default `true`) selects whether the 127.0.0.1 dynamic modifier is active; set it to `false` for pure prompt-only patching (no listener, no `CODEBUDDY_BASE_URL`, `NL_model_base_url_env` left pristine). `gateway_console` (default `true`) controls whether the listener shows the visible black console with live logs (`false` reverts to hidden `pythonw`). `gateway_port` (default `48787`), `gateway_upstream` (default `https://copilot.tencent.com`), `gateway_max_retry` (default `4`, giving up to 5 escalation rungs), `gateway_autostart` (default `true`), `settings_gateway_env` (default `true`; also writes `env.CODEBUDDY_BASE_URL` in `~/.codebuddy/settings.json`) and `persist_user_env` (default `true`) control the gateway and environment behaviour.
 
 `baseline_dir` is optional. When omitted, the tool locates a pristine baseline automatically from existing backup roots, synthesizing a file-level baseline when no single directory contains every untouched original. If a pristine baseline cannot be established, `apply` aborts with exit code `3` instead of guessing.
 

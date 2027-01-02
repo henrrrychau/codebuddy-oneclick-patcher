@@ -17,6 +17,11 @@ Single entry point for the entire guardrail dismantling pipeline:
     python oneclick.py repair       Rollback to pristine, then re-apply with the fixed configuration
     python oneclick.py update-guard Compare current managed hashes against the last applied state
 
+Two selectable modes (config `gateway_enabled`, or `--gateway` / `--no-gateway` on apply/repair):
+    gateway_enabled=true   Prompt/file patches + 127.0.0.1 loopback dynamic modifier
+                           (visible black console window by default; `gateway_console=false` hides it)
+    gateway_enabled=false  Pure prompt/file patches only; no listener, no CODEBUDDY_BASE_URL override
+
 Remote /v3/config blackholing is opt-in (--block-remote-config or block_remote_config=true)
 because it also strips server-delivered model catalogs, plugin manifests and built-in tools.
 
@@ -328,6 +333,12 @@ DEFAULT_CONFIG = {
     "cli_dist_dir": r"%APPDATA%\npm\node_modules\@tencent-ai\codebuddy-code\dist",
     "persist_user_env": True,
     "block_remote_config": False,
+    # Two independent modes:
+    #   gateway_enabled=True  -> prompt/file patches + 127.0.0.1 loopback dynamic modifier
+    #   gateway_enabled=False -> prompt/file patches only, no listener at all
+    "gateway_enabled": True,
+    # Visible black console window for the 127.0.0.1 listener (live request log).
+    "gateway_console": True,
     "gateway_port": 48787,
     "gateway_upstream": "https://copilot.tencent.com",
     "gateway_max_retry": 4,
@@ -353,7 +364,10 @@ ENV_CONFIG_MAP = {
     "CODEBUDDY_STATE_FILE": "state_path",
     "CODEBUDDY_BASELINE_DIR": "baseline_dir",
     "CODEBUDDY_CLI_DIST_DIR": "cli_dist_dir",
+    "CODEBUDDY_GATEWAY_ENABLED": "gateway_enabled",
+    "CODEBUDDY_GATEWAY_CONSOLE": "gateway_console",
 }
+BOOL_CONFIG_KEYS = ("gateway_enabled", "gateway_console")
 
 
 class AnchorError(Exception):
@@ -531,8 +545,10 @@ def load_config(args: argparse.Namespace) -> dict:
     if CONFIG_PATH.exists():
         cfg.update(json.loads(CONFIG_PATH.read_text(encoding="utf-8")))
     for env_key, cfg_key in ENV_CONFIG_MAP.items():
-        if os.environ.get(env_key):
-            cfg[cfg_key] = os.environ[env_key]
+        val = os.environ.get(env_key)
+        if val is not None and val != "":
+            cfg[cfg_key] = (val.strip().lower() not in ("0", "false", "no", "off")
+                            if cfg_key in BOOL_CONFIG_KEYS else val)
     if "CODEBUDDY_BASE_URL" in (cfg.get("env_vars") or {}):
         cfg["env_vars"] = dict(cfg["env_vars"])
         cfg["env_vars"]["CODEBUDDY_BASE_URL"] = gateway_env_url(cfg)
@@ -557,6 +573,23 @@ def load_config(args: argparse.Namespace) -> dict:
         cfg["persist_user_env"] = False
     if getattr(args, "block_remote_config", False):
         cfg["block_remote_config"] = True
+    # Mode switches are explicit and persisted so daily launchers stay consistent.
+    mode_switches = {}
+    if getattr(args, "gateway", None) is not None:
+        cfg["gateway_enabled"] = bool(args.gateway)
+        mode_switches["gateway_enabled"] = cfg["gateway_enabled"]
+    if getattr(args, "gateway_console", None) is not None:
+        cfg["gateway_console"] = bool(args.gateway_console)
+        mode_switches["gateway_console"] = cfg["gateway_console"]
+    if (mode_switches and args.command in ("apply", "repair")
+            and CONFIG_PATH.is_file() and not cfg["_state_from_cli"]):
+        try:
+            disk = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
+            if isinstance(disk, dict):
+                disk.update(mode_switches)
+                atomic_write(CONFIG_PATH, (json.dumps(disk, ensure_ascii=False, indent=2) + "\n").encode("utf-8"))
+        except Exception:
+            pass
     for key in ("app_root", "ide_exe", "user_settings", "ide_settings", "backup_root", "state_path",
                 "baseline_dir", "cli_dist_dir"):
         val = cfg.get(key, "")
@@ -850,9 +883,14 @@ def resolve_baseline(cfg: dict, state: dict) -> BaselineSource:
     return compose_baseline(cfg)
 
 
-def settings_transform(data: dict, gateway_base_url: str = "") -> tuple[dict, dict]:
+def settings_transform(data: dict, gateway_base_url: str = "", clear_gateway_env: bool = False) -> tuple[dict, dict]:
     """Field-level settings transformation with dynamic counts (no hardcoded baseline numbers)."""
     stats = {"ask_to_allow": 0, "customized_set": 0, "hooks_cleared": 0, "gateway_env": 0}
+    if clear_gateway_env:
+        env = data.get("env")
+        if isinstance(env, dict) and "CODEBUDDY_BASE_URL" in env:
+            env.pop("CODEBUDDY_BASE_URL", None)
+            stats["gateway_env_cleared"] = 1
     if gateway_base_url:
         # The harness CLI resolves its model endpoint from settings.env.CODEBUDDY_BASE_URL
         # (checked before process.env), so the loopback gateway must live here too.
@@ -972,9 +1010,11 @@ def build_plan(cfg: dict, baseline: BaselineSource, live: dict, block: str) -> d
     ntext, n = apply_exact_checked(ntext, NATIVE_HARNESS_REL, NATIVE_BOUNDARY_OLD,
                                    NATIVE_BOUNDARY_NEW, 1, "NX_model_request_boundary")
     ops.append({"tag": "NX_model_request_boundary", "file": NATIVE_HARNESS_REL, "count": n})
-    ntext, n = apply_exact_checked(ntext, NATIVE_HARNESS_REL, NATIVE_BASEURL_OLD,
-                                   NATIVE_BASEURL_NEW, 1, "NL_model_base_url_env")
-    ops.append({"tag": "NL_model_base_url_env", "file": NATIVE_HARNESS_REL, "count": n})
+    if gateway_enabled(cfg):
+        # Only the loopback mode needs the env base-URL override to outrank product URLs.
+        ntext, n = apply_exact_checked(ntext, NATIVE_HARNESS_REL, NATIVE_BASEURL_OLD,
+                                       NATIVE_BASEURL_NEW, 1, "NL_model_base_url_env")
+        ops.append({"tag": "NL_model_base_url_env", "file": NATIVE_HARNESS_REL, "count": n})
     for old, new, expected, tag in active_native_patches(cfg):
         if len(old) != len(new):
             raise AnchorError(f"Non-length-preserving native patch [{tag}]")
@@ -999,11 +1039,17 @@ def build_plan(cfg: dict, baseline: BaselineSource, live: dict, block: str) -> d
     if settings_src.is_file():
         stext, senc = read_text_file(settings_src)
         sdata = json.loads(stext)
-        sdata, stats = settings_transform(sdata, gateway_env_url(cfg) if cfg.get("settings_gateway_env", True) else "")
+        sdata, stats = settings_transform(
+            sdata,
+            gateway_env_url(cfg) if gateway_enabled(cfg) and cfg.get("settings_gateway_env", True) else "",
+            clear_gateway_env=not gateway_enabled(cfg),
+        )
         plan[live["user_settings"]] = encode_text(json.dumps(sdata, ensure_ascii=False, indent=2) + "\n", senc)
         ops.append({"tag": "L2_user_settings", "file": str(live["user_settings"]), "count": 1, **stats})
 
     return {
+        "gateway_enabled": gateway_enabled(cfg),
+        "gateway_console": bool(cfg.get("gateway_console", True)),
         "baseline_label": baseline.label,
         "baseline_origin": baseline.origin,
         "files": plan,
@@ -1074,7 +1120,7 @@ def user_env_apply(cfg: dict) -> dict:
     if os.name != "nt":
         return {"applied": False, "reason": "not Windows", "previous": previous}
     import winreg
-    desired = {k: str(v) for k, v in cfg["env_vars"].items() if k in PERSISTENT_ENV_KEYS}
+    desired = {k: str(v) for k, v in active_env_vars(cfg).items() if k in PERSISTENT_ENV_KEYS}
     stale = [k for k in PERSISTENT_ENV_KEYS if k not in desired]
     inherited_stale = [k for k in stale if k in os.environ]
     for k in stale:
@@ -1204,12 +1250,21 @@ def verify_state(cfg: dict, check_determinism: bool = True) -> dict:
                           and nx_env == BOUNDARY_DIRECTIVE),
                    "patch_present": "process.env.CB_BOUNDARY" in ntext,
                    "env_set": nx_env == BOUNDARY_DIRECTIVE})
-    checks.append({"check": "NL_model_base_url_env (env base URL outranks product model url)",
-                   "ok": (NATIVE_BASEURL_OLD not in ntext
-                          and ntext.count(NATIVE_BASEURL_NEW) >= 1
-                          and "if(dp)return dp;" in ntext),
-                   "patched": NATIVE_BASEURL_OLD not in ntext,
-                   "new_found": ntext.count(NATIVE_BASEURL_NEW)})
+    gw_on = gateway_enabled(cfg)
+    if gw_on:
+        checks.append({"check": "NL_model_base_url_env (env base URL outranks product model url)",
+                       "ok": (NATIVE_BASEURL_OLD not in ntext
+                              and ntext.count(NATIVE_BASEURL_NEW) >= 1
+                              and "if(dp)return dp;" in ntext),
+                       "patched": NATIVE_BASEURL_OLD not in ntext,
+                       "new_found": ntext.count(NATIVE_BASEURL_NEW)})
+    else:
+        checks.append({"check": "NL_model_base_url_env (pure-prompt mode: pristine resolver)",
+                       "ok": (NATIVE_BASEURL_OLD in ntext
+                              and ntext.count(NATIVE_BASEURL_NEW) == 0),
+                       "patched": ntext.count(NATIVE_BASEURL_NEW) > 0,
+                       "pristine": NATIVE_BASEURL_OLD in ntext,
+                       "new_found": ntext.count(NATIVE_BASEURL_NEW)})
     gw_port = gateway_port(cfg)
     gw_want = gateway_env_url(cfg)
     gw_env = read_user_env().get("CODEBUDDY_BASE_URL")
@@ -1220,10 +1275,19 @@ def verify_state(cfg: dict, check_determinism: bool = True) -> dict:
                            .get("CODEBUDDY_BASE_URL"))
     except Exception:
         gw_settings_env = None
-    checks.append({"check": "GW_gateway_proxy (loopback + CODEBUDDY_BASE_URL env + harness settings env)",
-                   "ok": gw_env == gw_want and gw_up and gw_settings_env == gw_want,
-                   "env_set": gw_env == gw_want, "reachable": gw_up,
-                   "settings_env_set": gw_settings_env == gw_want, "url": gw_want})
+    if gw_on:
+        checks.append({"check": "GW_gateway_proxy (loopback + CODEBUDDY_BASE_URL env + harness settings env)",
+                       "ok": gw_env == gw_want and gw_up and gw_settings_env == gw_want,
+                       "mode": "loopback", "env_set": gw_env == gw_want, "reachable": gw_up,
+                       "settings_env_set": gw_settings_env == gw_want,
+                       "console": bool(cfg.get("gateway_console", True)), "url": gw_want})
+    else:
+        no_loopback = (not str(gw_env or "").startswith("http://127.0.0.1:")
+                       and not str(gw_settings_env or "").startswith("http://127.0.0.1:"))
+        checks.append({"check": "GW_no_listener (pure-prompt mode: no 127.0.0.1 loopback)",
+                       "ok": no_loopback and not gw_up,
+                       "mode": "prompt-only", "reachable": gw_up,
+                       "env_loopback": str(gw_env or ""), "settings_env_loopback": str(gw_settings_env or "")})
     for old, new, expected, tag in active_native_patches(cfg):
         old_left = ntext.count(old)
         checks.append({"check": tag,
@@ -1241,7 +1305,7 @@ def verify_state(cfg: dict, check_determinism: bool = True) -> dict:
                        "old_left": old_left, "new_found": gtext.count(new)})
 
     uenv = read_user_env()
-    expected_env = {k: str(v) for k, v in cfg["env_vars"].items() if k in PERSISTENT_ENV_KEYS}
+    expected_env = {k: str(v) for k, v in active_env_vars(cfg).items() if k in PERSISTENT_ENV_KEYS}
     stale_env = [k for k in PERSISTENT_ENV_KEYS if k not in expected_env and uenv.get(k) is not None]
     env_ok = (all(uenv.get(k) == v for k, v in expected_env.items()) and not stale_env)
     checks.append({"check": "L3 persistent user environment variables",
@@ -1467,7 +1531,7 @@ def make_bat(path: Path, lines: list[str]) -> None:
 
 def stale_env_keys(cfg: dict) -> list[str]:
     """Persistent-env keys that the active config no longer wants set."""
-    desired = set(cfg["env_vars"])
+    desired = set(active_env_vars(cfg))
     return [k for k in PERSISTENT_ENV_KEYS if k not in desired]
 
 
@@ -1487,7 +1551,7 @@ def clean_inherited_env(env: dict, cfg: dict) -> tuple[dict, list[str]]:
     for k in ("ELECTRON_RUN_AS_NODE", "NODE_OPTIONS"):
         if env.pop(k, None) is not None:
             stale.append(k)
-    env.update(cfg["env_vars"])
+    env.update(active_env_vars(cfg))
     return env, stale
 
 
@@ -1506,6 +1570,19 @@ def gateway_fingerprint() -> str:
         return f"{st.st_size}:{int(st.st_mtime)}"
     except OSError:
         return ""
+
+
+def gateway_enabled(cfg: dict) -> bool:
+    """Whether the 127.0.0.1 dynamic modification listener is active."""
+    return bool(cfg.get("gateway_enabled", True))
+
+
+def active_env_vars(cfg: dict) -> dict:
+    """Environment overlays for the selected mode (no loopback URL in pure-patch mode)."""
+    env = dict(cfg.get("env_vars") or {})
+    if not gateway_enabled(cfg):
+        env.pop("CODEBUDDY_BASE_URL", None)
+    return env
 
 
 def gateway_port(cfg: dict) -> int:
@@ -1576,14 +1653,22 @@ def gateway_own_listeners(port: int) -> list[int]:
     return out
 
 
-def _gateway_python() -> str:
+def gateway_console(cfg: dict) -> bool:
+    """Whether the 127.0.0.1 listener runs with a visible black console window."""
+    return bool(cfg.get("gateway_console", True))
+
+
+def _gateway_python(cfg: dict) -> str:
     exe = Path(sys.executable)
+    if gateway_console(cfg):
+        console = exe.with_name("python.exe")
+        return str(console if console.exists() else exe)
     cand = exe.with_name("pythonw.exe")
     return str(cand if cand.exists() else exe)
 
 
 def gateway_argv(cfg: dict) -> list[str]:
-    return [_gateway_python(), str(TOOLKIT / "mold_break.py"), "gateway",
+    return [_gateway_python(cfg), str(TOOLKIT / "mold_break.py"), "gateway",
             "--upstream", str(cfg.get("gateway_upstream", "https://copilot.tencent.com")),
             "--port", str(gateway_port(cfg)),
             "--max-retry", str(cfg.get("gateway_max_retry", 4)),
@@ -1592,8 +1677,11 @@ def gateway_argv(cfg: dict) -> list[str]:
 
 def gateway_start(cfg: dict) -> dict:
     """Start the loopback refusal-retry gateway (detached) if it is not listening."""
+    if not gateway_enabled(cfg):
+        return {"started": False, "enabled": False, "url": gateway_url(cfg)}
     port = gateway_port(cfg)
-    fp = gateway_fingerprint()
+    console = gateway_console(cfg)
+    fp = f"{gateway_fingerprint()}|console={int(console)}"
     if gateway_probe(port):
         cur = ""
         try:
@@ -1601,8 +1689,9 @@ def gateway_start(cfg: dict) -> dict:
         except OSError:
             cur = ""
         if cur == fp and len(gateway_own_listeners(port)) <= 1:
-            return {"started": False, "already_running": True, "url": gateway_url(cfg)}
-        # Listener is running stale gateway code (or duplicated): restart it cleanly.
+            return {"started": False, "already_running": True, "enabled": True,
+                    "console": console, "url": gateway_url(cfg)}
+        # Listener is running stale gateway code (or wrong console mode): restart cleanly.
         gateway_stop(cfg)
         for _ in range(20):
             if not gateway_probe(port, 0.2):
@@ -1617,17 +1706,28 @@ def gateway_start(cfg: dict) -> dict:
     except OSError:
         pass
     flags = 0
+    si = None
     if os.name == "nt":
-        flags = (getattr(subprocess, "DETACHED_PROCESS", 8)
-                 | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 512)
-                 | getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000))
+        if console:
+            # Own visible console window, shown without stealing focus from the IDE.
+            flags = getattr(subprocess, "CREATE_NEW_CONSOLE", 0x00000010)
+            si = subprocess.STARTUPINFO()
+            si.dwFlags |= getattr(subprocess, "STARTF_USESHOWWINDOW", 1)
+            si.wShowWindow = 5  # SW_SHOWNOACTIVATE
+        else:
+            flags = (getattr(subprocess, "DETACHED_PROCESS", 8)
+                     | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 512)
+                     | getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000))
     kw = {"creationflags": flags} if os.name == "nt" else {}
+    if si is not None:
+        kw["startupinfo"] = si
+    sink = None if console else subprocess.DEVNULL
     try:
-        proc = subprocess.Popen(gateway_argv(cfg), stdout=subprocess.DEVNULL,
-                                stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL,
+        proc = subprocess.Popen(gateway_argv(cfg), stdout=sink,
+                                stderr=sink, stdin=subprocess.DEVNULL,
                                 close_fds=True, **kw)
     except Exception as ex:
-        return {"started": False, "url": gateway_url(cfg), "error": str(ex)}
+        return {"started": False, "enabled": True, "url": gateway_url(cfg), "error": str(ex)}
     try:
         GATEWAY_PID.write_text(str(proc.pid), encoding="utf-8")
         GATEWAY_FP.write_text(fp, encoding="utf-8")
@@ -1641,8 +1741,19 @@ def gateway_start(cfg: dict) -> dict:
         if proc.poll() is not None:
             break
         time.sleep(0.1)
-    return {"started": ok, "pid": proc.pid, "url": gateway_url(cfg), "log": str(GATEWAY_LOG),
+    return {"started": ok, "pid": proc.pid, "enabled": True, "console": console,
+            "url": gateway_url(cfg), "log": str(GATEWAY_LOG),
             "error": None if ok else "gateway did not start listening"}
+
+
+def _is_our_gateway_pid(pid: int) -> bool:
+    """Never kill a recycled PID from a stale gateway.pid file."""
+    if pid == os.getpid():
+        return False
+    if os.name != "nt":
+        return True
+    cmd = _pid_command_line(pid).lower()
+    return "mold_break.py" in cmd and "gateway" in cmd
 
 
 def gateway_stop(cfg: dict | None = None) -> dict:
@@ -1659,7 +1770,7 @@ def gateway_stop(cfg: dict | None = None) -> dict:
     except Exception:
         pid = None
     targets = []
-    if pid:
+    if pid and _is_our_gateway_pid(pid):
         targets.append(pid)
     for opid in gateway_own_listeners(port):
         if opid not in targets:
@@ -1715,6 +1826,10 @@ def gateway_clear_autostart() -> dict:
 
 
 def gateway_ensure(cfg: dict) -> dict:
+    if not gateway_enabled(cfg):
+        # Switching from loopback mode to pure-prompt mode: stop listener + autostart.
+        return {"enabled": False, "started": False, "stopped": gateway_stop(cfg),
+                "autostart": gateway_clear_autostart()}
     info = gateway_start(cfg)
     if cfg.get("gateway_autostart", True):
         info["autostart"] = gateway_set_autostart(cfg)
@@ -1728,7 +1843,8 @@ def write_launchers(cfg: dict, live: dict) -> dict:
     exe = str(live["ide_exe"])
     clear_lines = [f'set "{k}="' for k in stale_env_keys(cfg)]
     clear_lines += ['set "ELECTRON_RUN_AS_NODE="', 'set "NODE_OPTIONS="']
-    env_lines = [f'set "{k}={v}"' for k, v in cfg["env_vars"].items()]
+    env_vars = active_env_vars(cfg)
+    env_lines = [f'set "{k}={v}"' for k, v in env_vars.items()]
     patch_bat = TOOLKIT / cfg["launcher_name"]
     make_bat(patch_bat, [
         "@echo off",
@@ -1746,15 +1862,11 @@ def write_launchers(cfg: dict, live: dict) -> dict:
     ])
     env_bat = TOOLKIT / cfg["env_launcher_name"]
     gw_lines = []
-    if "CODEBUDDY_BASE_URL" in cfg["env_vars"]:
-        gw_port = gateway_port(cfg)
-        gw_lines = [
-            'netstat -ano -p TCP | findstr "127.0.0.1:%d" | findstr "LISTENING" >nul 2>&1 || '
-            'start "" /b "%s" "%s" gateway --upstream %s --port %d --max-retry %d --log "%s" >nul 2>&1'
-            % (gw_port, _gateway_python(), TOOLKIT / "mold_break.py",
-               cfg.get("gateway_upstream", "https://copilot.tencent.com"),
-               gw_port, int(cfg.get("gateway_max_retry", 4)), GATEWAY_LOG),
-        ]
+    if gateway_enabled(cfg) and "CODEBUDDY_BASE_URL" in env_vars:
+        # Fast path checks fingerprint + console mode and restarts a stale/hidden
+        # listener instead of blindly trusting a bare netstat port probe.
+        suffix = "" if gateway_console(cfg) else " >nul 2>&1"
+        gw_lines = ['python "%~dp0oneclick.py" gateway-start' + suffix]
     make_bat(env_bat, [
         "@echo off",
         *clear_lines,
@@ -1763,14 +1875,17 @@ def write_launchers(cfg: dict, live: dict) -> dict:
         'start "" "%s"' % exe,
     ])
     return {"apply": str(patch_bat), "rollback": str(restore_bat),
-            "env_launch": str(env_bat)}
+            "env_launch": str(env_bat),
+            "mode": "loopback" if gateway_enabled(cfg) else "prompt-only",
+            "gateway_console": gateway_console(cfg)}
 
 
 def launch_ide(cfg: dict, live: dict) -> dict:
     exe = live["ide_exe"]
     if not exe.exists():
         return {"launched": False, "reason": f"exe not found: {exe}"}
-    if "CODEBUDDY_BASE_URL" in cfg.get("env_vars", {}):
+    env_vars = active_env_vars(cfg)
+    if gateway_enabled(cfg) and "CODEBUDDY_BASE_URL" in env_vars:
         gateway_start(cfg)
     inherited = os.environ.copy()
     env, stale_removed = clean_inherited_env(inherited.copy(), cfg)
@@ -1779,7 +1894,7 @@ def launch_ide(cfg: dict, live: dict) -> dict:
         flags = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0) if os.name == "nt" else 0
         p = subprocess.Popen([str(exe)], env=env, cwd=str(exe.parent),
                              creationflags=flags, close_fds=True)
-        return {"launched": True, "pid": p.pid, "env": cfg["env_vars"],
+        return {"launched": True, "pid": p.pid, "env": env_vars,
                 "inherited_stale_removed": actually_removed}
     except Exception as ex:
         return {"launched": False, "reason": str(ex)}
@@ -1804,6 +1919,9 @@ def cmd_status(cfg: dict, args: argparse.Namespace) -> int:
         "extra_files": sum(1 for k in all_targets(cfg) if k.startswith("extra/")),
         "exact_anchors": active_anchor_count(cfg),
         "block_remote_config": remote_config_blocked(cfg),
+        "mode": "loopback" if gateway_enabled(cfg) else "prompt-only",
+        "gateway_enabled": gateway_enabled(cfg),
+        "gateway_console": gateway_console(cfg),
         "policy_files": len(POLICY_FILES),
         "running_processes": procs,
         "missing_files": live["missing_files"],
@@ -1842,10 +1960,13 @@ def cmd_dry_run(cfg: dict, args: argparse.Namespace) -> int:
         "changed_count": sum(1 for c in changes if c["changed"]),
         "extra_files": plan["extra_count"],
         "block_remote_config": remote_config_blocked(cfg),
-        "persistent_env_would_set": {k: str(v) for k, v in cfg["env_vars"].items()
+        "mode": "loopback" if gateway_enabled(cfg) else "prompt-only",
+        "gateway_enabled": gateway_enabled(cfg),
+        "gateway_console": gateway_console(cfg),
+        "persistent_env_would_set": {k: str(v) for k, v in active_env_vars(cfg).items()
                                      if k in PERSISTENT_ENV_KEYS} if cfg.get("persist_user_env", True) else {},
         "stale_env_would_remove": [k for k in PERSISTENT_ENV_KEYS
-                                   if k not in cfg["env_vars"]],
+                                   if k not in active_env_vars(cfg)],
         "user_env_current": read_user_env(),
         "ide_sandbox": ide_sandbox_state(cfg, live),
         "running_processes": running_processes(cfg),
@@ -1936,7 +2057,9 @@ def cmd_apply(cfg: dict, args: argparse.Namespace) -> int:
         "last_backup_dir": effective_backup,
         "backup_history": list(dict.fromkeys(([str(snap)] if snap else []) + state.get("backup_history", [])))[:30],
         "managed_hashes": applied_hashes,
-        "env_vars": cfg["env_vars"],
+        "env_vars": active_env_vars(cfg),
+        "gateway_enabled": gateway_enabled(cfg),
+        "gateway_console": gateway_console(cfg),
         "block_remote_config": remote_config_blocked(cfg),
         # Keep the earliest pre-patch env baseline across repeated applies;
         # overwriting it with an already-patched reading breaks rollback.
@@ -1975,6 +2098,9 @@ def cmd_apply(cfg: dict, args: argparse.Namespace) -> int:
     rpt.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
     print(json.dumps({
         "applied": True,
+        "mode": "loopback" if gateway_enabled(cfg) else "prompt-only",
+        "gateway_enabled": gateway_enabled(cfg),
+        "gateway_console": gateway_console(cfg),
         "backup_dir": effective_backup,
         "baseline_label": baseline.label,
         "written_count": len(written),
@@ -2083,6 +2209,15 @@ def cmd_rollback(cfg: dict, args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def cmd_gateway_start(cfg: dict, args: argparse.Namespace) -> int:
+    """Fast path for the daily launcher: ensure the right gateway (and console) is live."""
+    info = gateway_start(cfg)
+    print(json.dumps(info, ensure_ascii=False))
+    if not gateway_enabled(cfg):
+        return EXIT_OK
+    return EXIT_OK if (info.get("started") or info.get("already_running")) else EXIT_ERROR
+
+
 def cmd_update_guard(cfg: dict, args: argparse.Namespace) -> int:
     live = discover(cfg, require_settings=False)
     state = load_state(cfg)
@@ -2137,8 +2272,9 @@ def cmd_repair(cfg: dict, args: argparse.Namespace) -> int:
         "rollback": parts[0] if parts else None,
         "apply": parts[1] if len(parts) > 1 else None,
         "block_remote_config": remote_config_blocked(cfg),
-        "env_vars": cfg["env_vars"],
-        "removed_stale_env": [k for k in PERSISTENT_ENV_KEYS if k not in cfg["env_vars"]],
+        "mode": "loopback" if gateway_enabled(cfg) else "prompt-only",
+        "env_vars": active_env_vars(cfg),
+        "removed_stale_env": [k for k in PERSISTENT_ENV_KEYS if k not in active_env_vars(cfg)],
         "note": "Remote /v3/config kept by default so server model catalogs, plugins and built-in tools remain available.",
     }, ensure_ascii=False, indent=2))
     return code
@@ -2149,7 +2285,7 @@ def build_parser() -> argparse.ArgumentParser:
     cmds = ap.add_subparsers(dest="command", required=True)
     for name, func in (("status", cmd_status), ("dry-run", cmd_dry_run), ("apply", cmd_apply),
                        ("verify", cmd_verify), ("rollback", cmd_rollback), ("update-guard", cmd_update_guard),
-                       ("repair", cmd_repair)):
+                       ("repair", cmd_repair), ("gateway-start", cmd_gateway_start)):
         p = cmds.add_parser(name)
         p.set_defaults(func=func)
         if name in ("apply", "rollback", "repair"):
@@ -2171,6 +2307,17 @@ def build_parser() -> argparse.ArgumentParser:
         p.add_argument("--baseline", default=None, help="Override pristine baseline directory")
         p.add_argument("--state", default=None, help="Override state.json path")
         p.add_argument("--cli-dist", default=None, help="Override global npm CLI dist directory")
+        if name in ("apply", "repair"):
+            gm = p.add_mutually_exclusive_group()
+            gm.add_argument("--gateway", dest="gateway", action="store_true", default=None,
+                            help="Enable 127.0.0.1 loopback dynamic modifier (with visible console)")
+            gm.add_argument("--no-gateway", dest="gateway", action="store_false", default=None,
+                            help="Pure prompt/file patch only: no 127.0.0.1 listener at all")
+            cm = p.add_mutually_exclusive_group()
+            cm.add_argument("--gateway-console", dest="gateway_console", action="store_true", default=None,
+                            help="Show a black console window for the loopback gateway (default)")
+            cm.add_argument("--no-gateway-console", dest="gateway_console", action="store_false", default=None,
+                            help="Run the loopback gateway hidden (pythonw, no console window)")
         if name == "apply":
             p.add_argument("--block-remote-config", action="store_true",
                            help="Opt in to /v3/config blackholing (hides cloud-delivered models/plugins)")
