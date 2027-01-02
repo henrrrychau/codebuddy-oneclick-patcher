@@ -1348,6 +1348,30 @@ def verify_state(cfg: dict, check_determinism: bool = True) -> dict:
     }
 
 
+def parameter_backup(cfg: dict, live: dict) -> dict:
+    """Original values of every non-file parameter the patch is about to change.
+
+    Written into each pre-patch snapshot directory (param_backup.json) so a
+    rollback can restore the IDE sandbox switch and HKCU environment even if
+    state.json is lost or an older state is restored.
+    """
+    ide_prev = None
+    if cfg.get("disable_ide_sandbox", True):
+        fp = live.get("ide_settings") or ide_settings_path(cfg, live)
+        ide_prev = {"path": str(fp), "existed": fp.is_file(), "present": False, "value": None}
+        if fp.is_file():
+            data, _ = _read_json_object(fp)
+            if IDE_SANDBOX_SETTING in data:
+                ide_prev["present"] = True
+                ide_prev["value"] = data[IDE_SANDBOX_SETTING]
+    return {
+        "schema": "oneclick.params.v1",
+        "timestamp": dt.datetime.now().isoformat(timespec="seconds"),
+        "user_env": read_user_env(),
+        "ide_sandbox_setting": ide_prev,
+    }
+
+
 def snapshot_current(cfg: dict, live: dict, stamp: str) -> Path:
     snap = live["backup_root"] / stamp
     for key, (fp, _) in all_targets(cfg).items():
@@ -1360,6 +1384,10 @@ def snapshot_current(cfg: dict, live: dict, stamp: str) -> Path:
         dst = snap / "user" / "settings.json"
         dst.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(live["user_settings"], dst)
+    snap.mkdir(parents=True, exist_ok=True)
+    (snap / "param_backup.json").write_text(
+        json.dumps(parameter_backup(cfg, live), ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8")
     return snap
 
 
@@ -1924,14 +1952,24 @@ def cmd_rollback(cfg: dict, args: argparse.Namespace) -> int:
     if rb_errors:
         raise RollbackError("Rollback could not restore every file (close the IDE and retry): "
                             + json.dumps(rb_errors, ensure_ascii=False))
+    # Original parameter values live in state.json, with the pre-patch snapshot's
+    # param_backup.json as fallback when state is missing or older.
+    param_backup: dict = {}
+    if isinstance(source, Path):
+        pb = source / "param_backup.json"
+        if pb.is_file():
+            try:
+                param_backup = json.loads(pb.read_text(encoding="utf-8"))
+            except Exception:
+                param_backup = {}
     # Legacy vars from older patch versions are pollution, not the user's original
     # environment: restoring them re-disables remote config and hides cloud models.
-    raw_previous = state.get("user_env_previous") or {}
+    raw_previous = (state.get("user_env_previous") or param_backup.get("user_env") or {})
     env_restored = user_env_restore(sanitized_env_previous(raw_previous))
-    if "ide_settings_previous" in state:
-        ide_restored = ide_sandbox_restore(cfg, state.get("ide_settings_previous"), live)
-    else:
-        ide_restored = {"restored": False, "reason": "no recorded previous state"}
+    ide_previous = state.get("ide_settings_previous")
+    if ide_previous is None:
+        ide_previous = param_backup.get("ide_sandbox_setting")
+    ide_restored = ide_sandbox_restore(cfg, ide_previous, live)
     gw_stopped = gateway_stop()
     gw_autostart = gateway_clear_autostart()
     chk = pristine_check(cfg)

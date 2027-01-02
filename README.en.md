@@ -22,7 +22,7 @@ A deterministic, reversible patcher and full restore tool for the locally instal
 - **One-click apply and one-click restore** — double-click `.bat` launchers on Windows or run the Python CLI directly.
 - **Deterministic single-pass rebuild** — every managed file is rebuilt in memory from a verified pristine baseline before anything is written. Repeated runs are idempotent (0 writes on the second run).
 - **Anchor-verified patching** — 25 default exact string anchors (38 in opt-in strict mode) and 22 `<content_policy>` blocks are asserted by exact occurrence count before any write; a mismatch aborts with zero writes.
-- **Automatic backup and auto-rollback on verification failure** — a timestamped snapshot of the pre-apply state is written before patching; if verification fails, the snapshot is restored automatically.
+- **Automatic backup and auto-rollback on verification failure** — a timestamped snapshot of the pre-apply state is written before patching; if verification fails, the snapshot is restored automatically. Original values of the non-file parameters being changed (the IDE `codingcopilot.sandboxEnabled` switch and the `HKCU\Environment` variables) are saved to the snapshot's `param_backup.json` and to `state.json`; `rollback` restores each one (re-writes the previous value, or removes a key that did not exist before).
 - **Process guard** — refuses to patch while the IDE is running (override with `--force`), so in-memory state cannot overwrite patched files on exit.
 - **Syntax verification** — `node --check` on all JavaScript targets plus 51 state assertions, JSON/PE validation and a deterministic hash comparison.
 - **Update guard** — detects drift in managed files after an IDE auto-update.

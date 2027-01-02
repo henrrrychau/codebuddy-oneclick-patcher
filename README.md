@@ -115,6 +115,7 @@ OneClick_Restore.bat
 
 - **寫前快照**：每次 `apply` 先把目前狀態存到 `~/.codebuddy-oneclick/backup/<時間戳>/`，**原始基準永不被覆蓋**。
 - **驗證失敗自動回滾**：51 項檢查有任何一項不過，自動從快照退回，不留半套補丁。
+- **參數原值備份**：補丁前先把要改的非檔案參數原值寫入快照的 `param_backup.json`（IDE 的 `codingcopilot.sandboxEnabled` 原值／是否存在、`HKCU\Environment` 相關變數原值），同時記入 `state.json`；`rollback` 時逐項還原（原本不存在的鍵就刪掉、原本有值就寫回原值）。
 - **原子寫入**：先在目標目錄寫暫存檔再 `os.replace` 覆蓋，要么全成、要么原檔不動。
 - **更新自愈**：IDE 自動更新後用 `python oneclick.py update-guard` 偵測偏移，再跑一次 `apply` 即可重建。
 - **進程守衛**：偵測到 IDE 執行中直接拒絕（除非 `--force`）。
