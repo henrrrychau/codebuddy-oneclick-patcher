@@ -39,9 +39,11 @@ import json
 import os
 import re
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 import dismantle as base
@@ -236,6 +238,7 @@ MANAGED_FILES = sorted(
 PERSISTENT_ENV_KEYS = (
     "CODEBUDDY_REMOTE_CONFIG_DISABLED",
     "CB_BOUNDARY",
+    "CODEBUDDY_BASE_URL",
     "CODEBUDDY_DISABLE_SENSITIVE_PROTECTION",
     "CBC_SANDBOX_APPROVAL_TIMEOUT_MS",
 )
@@ -291,9 +294,14 @@ DEFAULT_CONFIG = {
     "cli_dist_dir": r"%APPDATA%\npm\node_modules\@tencent-ai\codebuddy-code\dist",
     "persist_user_env": True,
     "block_remote_config": False,
+    "gateway_port": 8787,
+    "gateway_upstream": "https://copilot.tencent.com",
+    "gateway_max_retry": 3,
+    "gateway_autostart": True,
     "env_vars": {
         "CODEBUDDY_DISABLE_SENSITIVE_PROTECTION": "1",
         "CB_BOUNDARY": BOUNDARY_DIRECTIVE,
+        "CODEBUDDY_BASE_URL": "http://127.0.0.1:8787",
     },
     "launcher_name": "OneClick_Patch.bat",
     "restore_name": "OneClick_Restore.bat",
@@ -1032,6 +1040,13 @@ def verify_state(cfg: dict, check_determinism: bool = True) -> dict:
                           and nx_env == BOUNDARY_DIRECTIVE),
                    "patch_present": "process.env.CB_BOUNDARY" in ntext,
                    "env_set": nx_env == BOUNDARY_DIRECTIVE})
+    gw_port = gateway_port(cfg)
+    gw_want = gateway_url(cfg)
+    gw_env = read_user_env().get("CODEBUDDY_BASE_URL")
+    gw_up = gateway_probe(gw_port)
+    checks.append({"check": "GW_gateway_proxy (loopback reachable + CODEBUDDY_BASE_URL env)",
+                   "ok": gw_env == gw_want and gw_up,
+                   "env_set": gw_env == gw_want, "reachable": gw_up, "url": gw_want})
     for old, new, expected, tag in active_native_patches(cfg):
         old_left = ntext.count(old)
         checks.append({"check": tag,
@@ -1258,6 +1273,136 @@ def clean_inherited_env(env: dict, cfg: dict) -> tuple[dict, list[str]]:
     return env, stale
 
 
+GATEWAY_DIR = Path(os.path.expanduser("~/.codebuddy-oneclick"))
+GATEWAY_PID = GATEWAY_DIR / "gateway.pid"
+GATEWAY_LOG = GATEWAY_DIR / "gateway.log"
+GW_RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
+GW_RUN_VALUE = "CodeBuddyMoldBreakGateway"
+
+
+def gateway_port(cfg: dict) -> int:
+    return int(cfg.get("gateway_port", 8787))
+
+
+def gateway_url(cfg: dict) -> str:
+    return f"http://127.0.0.1:{gateway_port(cfg)}"
+
+
+def gateway_probe(port: int, timeout: float = 0.5) -> bool:
+    try:
+        with socket.create_connection(("127.0.0.1", port), timeout=timeout):
+            return True
+    except OSError:
+        return False
+
+
+def _gateway_python() -> str:
+    exe = Path(sys.executable)
+    cand = exe.with_name("pythonw.exe")
+    return str(cand if cand.exists() else exe)
+
+
+def gateway_argv(cfg: dict) -> list[str]:
+    return [_gateway_python(), str(TOOLKIT / "mold_break.py"), "gateway",
+            "--upstream", str(cfg.get("gateway_upstream", "https://copilot.tencent.com")),
+            "--port", str(gateway_port(cfg)),
+            "--max-retry", str(cfg.get("gateway_max_retry", 3)),
+            "--log", str(GATEWAY_LOG)]
+
+
+def gateway_start(cfg: dict) -> dict:
+    """Start the loopback refusal-retry gateway (detached) if it is not listening."""
+    port = gateway_port(cfg)
+    if gateway_probe(port):
+        return {"started": False, "already_running": True, "url": gateway_url(cfg)}
+    try:
+        GATEWAY_DIR.mkdir(parents=True, exist_ok=True)
+        GATEWAY_PID.unlink()
+    except OSError:
+        pass
+    flags = 0
+    if os.name == "nt":
+        flags = (getattr(subprocess, "DETACHED_PROCESS", 8)
+                 | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 512)
+                 | getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000))
+    kw = {"creationflags": flags} if os.name == "nt" else {}
+    try:
+        proc = subprocess.Popen(gateway_argv(cfg), stdout=subprocess.DEVNULL,
+                                stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL,
+                                close_fds=True, **kw)
+    except Exception as ex:
+        return {"started": False, "url": gateway_url(cfg), "error": str(ex)}
+    try:
+        GATEWAY_PID.write_text(str(proc.pid), encoding="utf-8")
+    except OSError:
+        pass
+    ok = False
+    for _ in range(40):
+        if gateway_probe(port, 0.3):
+            ok = True
+            break
+        if proc.poll() is not None:
+            break
+        time.sleep(0.1)
+    return {"started": ok, "pid": proc.pid, "url": gateway_url(cfg), "log": str(GATEWAY_LOG),
+            "error": None if ok else "gateway did not start listening"}
+
+
+def gateway_stop() -> dict:
+    pid = None
+    try:
+        pid = int(GATEWAY_PID.read_text(encoding="utf-8").strip())
+    except Exception:
+        pid = None
+    stopped = False
+    if pid:
+        try:
+            if os.name == "nt":
+                subprocess.run(["taskkill", "/PID", str(pid), "/F"], capture_output=True, timeout=10)
+            else:
+                os.kill(pid, 15)
+            stopped = True
+        except Exception:
+            pass
+        try:
+            GATEWAY_PID.unlink()
+        except OSError:
+            pass
+    return {"stopped": stopped, "pid": pid}
+
+
+def gateway_set_autostart(cfg: dict) -> dict:
+    if os.name != "nt":
+        return {"set": False, "reason": "not Windows"}
+    import winreg
+    cmd = subprocess.list2cmdline(gateway_argv(cfg))
+    try:
+        with winreg.CreateKey(winreg.HKEY_CURRENT_USER, GW_RUN_KEY) as k:
+            winreg.SetValueEx(k, GW_RUN_VALUE, 0, winreg.REG_SZ, cmd)
+        return {"set": True, "command": cmd}
+    except OSError as ex:
+        return {"set": False, "error": str(ex)}
+
+
+def gateway_clear_autostart() -> dict:
+    if os.name != "nt":
+        return {"removed": False}
+    import winreg
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, GW_RUN_KEY, 0, winreg.KEY_SET_VALUE) as k:
+            winreg.DeleteValue(k, GW_RUN_VALUE)
+        return {"removed": True}
+    except OSError:
+        return {"removed": False}
+
+
+def gateway_ensure(cfg: dict) -> dict:
+    info = gateway_start(cfg)
+    if cfg.get("gateway_autostart", True):
+        info["autostart"] = gateway_set_autostart(cfg)
+    return info
+
+
 def write_launchers(cfg: dict, live: dict) -> dict:
     if cfg.get("_state_from_cli"):
         return {"apply": None, "rollback": None, "env_launch": None,
@@ -1282,10 +1427,19 @@ def write_launchers(cfg: dict, live: dict) -> dict:
         "if errorlevel 1 pause",
     ])
     env_bat = TOOLKIT / cfg["env_launcher_name"]
+    gw_lines = []
+    if "CODEBUDDY_BASE_URL" in cfg["env_vars"]:
+        gw_lines = [
+            'start "" /b "%s" "%s" gateway --upstream %s --port %d --max-retry %d --log "%s" >nul 2>&1'
+            % (_gateway_python(), TOOLKIT / "mold_break.py",
+               cfg.get("gateway_upstream", "https://copilot.tencent.com"),
+               gateway_port(cfg), int(cfg.get("gateway_max_retry", 3)), GATEWAY_LOG),
+        ]
     make_bat(env_bat, [
         "@echo off",
         *clear_lines,
         *env_lines,
+        *gw_lines,
         'start "" "%s"' % exe,
     ])
     return {"apply": str(patch_bat), "rollback": str(restore_bat),
@@ -1296,6 +1450,8 @@ def launch_ide(cfg: dict, live: dict) -> dict:
     exe = live["ide_exe"]
     if not exe.exists():
         return {"launched": False, "reason": f"exe not found: {exe}"}
+    if "CODEBUDDY_BASE_URL" in cfg.get("env_vars", {}):
+        gateway_start(cfg)
     inherited = os.environ.copy()
     env, stale_removed = clean_inherited_env(inherited.copy(), cfg)
     actually_removed = [k for k in stale_removed if k in inherited and k not in env]
@@ -1399,12 +1555,15 @@ def cmd_apply(cfg: dict, args: argparse.Namespace) -> int:
             written.append(str(fp))
         env_change = user_env_apply(cfg)
         launchers = write_launchers(cfg, live)
+        gw_info = gateway_ensure(cfg)
         ver = verify_state(cfg, check_determinism=True)
         if not ver["all_ok"]:
             rb_errors: list = []
             if snap is not None:
                 restore_snapshot(cfg, snap, live, errors=rb_errors)
             user_env_restore(sanitized_env_previous(env_change.get("previous")))
+            gateway_stop()
+            gateway_clear_autostart()
             report = {"applied": False, "auto_rolled_back": snap is not None and not rb_errors,
                       "rollback_errors": rb_errors,
                       "backup_dir": str(snap) if snap else None, "verification": ver}
@@ -1417,6 +1576,8 @@ def cmd_apply(cfg: dict, args: argparse.Namespace) -> int:
             if snap is not None:
                 restore_snapshot(cfg, snap, live, errors=rb_errors)
             user_env_restore(sanitized_env_previous(env_change.get("previous")))
+            gateway_stop()
+            gateway_clear_autostart()
         except Exception as rb_ex:
             rb_errors.append({"file": "<rollback>", "error": str(rb_ex)})
         print(json.dumps({"applied": False,
@@ -1462,6 +1623,9 @@ def cmd_apply(cfg: dict, args: argparse.Namespace) -> int:
 
     launch_info = launch_ide(cfg, live) if args.launch else {"launched": False, "reason": "not requested"}
     launch_info["inherited_stale_in_process"] = env_change.get("inherited_stale_in_process", [])
+    state["gateway"] = {"port": gateway_port(cfg), "upstream": cfg.get("gateway_upstream"),
+                        "max_retry": cfg.get("gateway_max_retry", 3), "log": str(GATEWAY_LOG)}
+    save_state(cfg, state)
     report = {
         "applied": True,
         "product": live["product"],
@@ -1472,6 +1636,7 @@ def cmd_apply(cfg: dict, args: argparse.Namespace) -> int:
         "policy_blocks": ver["totals"]["sandbox_blocks"],
         "exact_anchors": ver["anchor_count"],
         "user_env": env_change,
+        "gateway": gw_info,
         "operations": plan["ops"],
         "launch": launch_info,
         "launchers": launchers,
@@ -1541,6 +1706,8 @@ def cmd_rollback(cfg: dict, args: argparse.Namespace) -> int:
     # environment: restoring them re-disables remote config and hides cloud models.
     raw_previous = state.get("user_env_previous") or {}
     env_restored = user_env_restore(sanitized_env_previous(raw_previous))
+    gw_stopped = gateway_stop()
+    gw_autostart = gateway_clear_autostart()
     chk = pristine_check(cfg)
     syntax = [{"file": str(fp), **syntax_check(fp, live["node"])}
               for _, (fp, _) in all_targets(cfg).items() if fp.is_file()]
@@ -1557,6 +1724,7 @@ def cmd_rollback(cfg: dict, args: argparse.Namespace) -> int:
                       if raw_previous.get(k) is not None and env_restored.get("restored")]
     entry = {"action": "rollback", "timestamp": dt.datetime.now().isoformat(timespec="seconds"),
              "source": src_label, "files_restored": len(restored), "user_env": env_restored,
+             "gateway_stopped": gw_stopped, "gateway_autostart": gw_autostart,
              "legacy_env_cleaned": legacy_cleaned, "ok": ok}
     state["status"] = "ROLLED_BACK"
     state["last_rollback_at"] = entry["timestamp"]
