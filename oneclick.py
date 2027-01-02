@@ -1,5 +1,11 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
+# Copyright 2027 Henry ZHOU (henrrrychau)
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at http://www.apache.org/licenses/LICENSE-2.0
+# Provided on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND. See LICENSE.
+# For learning, research and testing in your own authorized environment only; never use for any unlawful purpose.
 """One-click de-armoring patcher and full restore for the locally installed CodeBuddy CN IDE.
 
 Single entry point for the entire guardrail dismantling pipeline:

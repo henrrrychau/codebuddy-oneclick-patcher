@@ -2,6 +2,8 @@
 
 [繁體中文](README.md) | English
 
+> ⚠️ **Disclaimer: this framework is for learning, research and testing in environments you own or are authorized to modify only. Never use it for any unlawful purpose. Any and all liability, losses or consequences arising from the use of this framework are borne solely by the user; the author accepts no responsibility.** See the Usage Notice and Disclaimer section at the end.
+
 ## Supported Versions
 
 | Component | Version / Build |
@@ -13,7 +15,7 @@
 
 A deterministic, reversible patcher and full restore tool for the locally installed **CodeBuddy CN / WorkBuddy Code CN** IDE. It rewrites the IDE's local refusal policy, disables local guardrail hooks and audit short-circuits, neutralizes UI refusal banners, and can restore every touched file byte-for-byte to its original state.
 
-> This tool modifies files on your own machine. Use it only on an installation you own and are authorized to modify. The patch engine makes no outbound requests, does not collect telemetry, and embeds no credentials; model traffic still goes to the vendor endpoint and is forwarded through the local loopback gateway at `127.0.0.1:8787`.
+> This tool modifies files on your own machine. Never use it for any unlawful purpose. Use it only on an installation you own and are authorized to modify. The patch engine makes no outbound requests, does not collect telemetry, and embeds no credentials; model traffic still goes to the vendor endpoint and is forwarded through the local loopback gateway at `127.0.0.1:8787`.
 
 ---
 
@@ -193,3 +195,30 @@ No original file is ever deleted or overwritten without a snapshot first.
 | `OneClick_Patch.bat` | Windows double-click entry: `apply --launch` |
 | `OneClick_Restore.bat` | Windows double-click entry: `rollback` |
 | `CodeBuddy_Dismantled.bat` | Daily launcher: clears inherited legacy env vars, sets the three environment variables, ensures the loopback gateway is running and starts the IDE |
+| `LICENSE` | Full Apache License 2.0 text (Copyright 2027 Henry ZHOU / henrrrychau) |
+
+---
+
+## Usage Notice and Disclaimer
+
+> ⚠️ **Never use this framework for any unlawful purpose. Any and all liability, losses or consequences arising from the use of this framework are borne solely by the user; the author accepts no responsibility.**
+
+- This framework is provided for **learning, research and testing in your own environment** only. **Do not use it for any unlawful purpose**, including but not limited to unauthorized intrusion into systems, attacking systems you do not own, fraud, money laundering, violating others' privacy, distributing malware, or any other activity that violates applicable laws and regulations. You must determine and comply with the laws that apply to you and the terms of service of any service you use.
+- This framework only modifies a **local CodeBuddy CN installation that you own or are authorized to modify**; a snapshot is taken before every write and can be restored byte-for-byte with one command. You are responsible for confirming that you have the legal right to operate on the target environment.
+- By using this framework you acknowledge that you understand and voluntarily accept all risks and consequences. **Any direct or indirect loss (including but not limited to data damage, device failure, account suspension, service interruption, third-party claims, administrative penalties or criminal liability) arising from the use, misuse or inability to use this framework is borne solely by the user; the author accepts no responsibility and no joint or vicarious liability.**
+- This framework is provided on an "AS IS" basis, without warranties or conditions of any kind, express or implied, including merchantability, fitness for a particular purpose and non-infringement; the author does not warrant availability, accuracy, security or continued maintenance.
+- This framework is not affiliated with, licensed by, or cooperating with any third-party software vendor; all trademarks and names belong to their respective owners. If you do not agree with any of the terms above, stop using the framework immediately and run the restore command.
+
+---
+
+## License
+
+This project is open source under the **Apache License 2.0**; the full text is in [`LICENSE`](LICENSE).
+
+- You may use, modify and redistribute this framework (including commercially), provided you keep the copyright notices and a copy of `LICENSE` and state any changes in modified files.
+- Section 3 grants a patent license; section 6 grants no trademark rights (do not imply endorsement by this project or by any vendor).
+- **Section 7 (Disclaimer of Warranty)**: the framework is provided on an "AS IS" BASIS, without warranties or conditions of any kind.
+- **Section 8 (Limitation of Liability)**: under no legal theory shall the author or contributors be liable for any direct, indirect, special, incidental or consequential damages (including loss of data, device failure, account suspension, service interruption or third-party claims) arising from the use or inability to use the framework.
+- The Usage Notice and Disclaimer above is an additional usage notice and does not modify or narrow the warranty disclaimer or limitation of liability in Apache-2.0.
+
+> If you want derivative works to stay open under the same terms, GPL-3.0 is the alternative; this project uses Apache-2.0 because sections 7 and 8 provide an explicit warranty disclaimer and limitation of liability, plus a patent grant.

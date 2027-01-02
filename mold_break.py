@@ -1,5 +1,11 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
+# Copyright 2027 Henry ZHOU (henrrrychau)
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at http://www.apache.org/licenses/LICENSE-2.0
+# Provided on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND. See LICENSE.
+# For learning, research and testing in your own authorized environment only; never use for any unlawful purpose.
 """Mold-break ops kit: map refusal points, emit jailbreak prompts, run a
 refusal-detecting loopback proxy, and self-test the detector offline.
 
