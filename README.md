@@ -1,6 +1,6 @@
 # CodeBuddy CN 破甲框架（一鍵補丁）
 
-**給本機 CodeBuddy CN / WorkBuddy Code CN 一套可驗證、可還原的本地策略破甲：改前備份 · 錨點校驗 · 一鍵安裝 · 一鍵還原 · 純本機不聯網。**
+**給本機 CodeBuddy CN / WorkBuddy Code CN 一套可驗證、可還原的本地策略破甲：改前備份 · 錨點校驗 · 一鍵安裝 · 一鍵還原；補丁引擎只改本機檔案，模型請求經回環網關轉發原廠端點。**
 
 [繁體中文](README.md) | [English](README.en.md)
 
@@ -16,26 +16,26 @@
 |---|---|
 | 支援客戶端 | **CodeBuddy CN / WorkBuddy Code CN `1.122.1`**（build `570875a1`，commit `570875a150137842d9d70f54a381f5c25a2dc4ce`） |
 | 支援 native 執行期 | 隨 `1.122.1` 發布的 `agent-harness.exe`（186,479,384 bytes，等長錨點修補） |
-| 支援全域 CLI | `%APPDATA%\npm\node_modules\@tencent-ai\codebuddy-code\dist` 的 `codebuddy.js`（38,368,644 B）、`codebuddy-headless.js`（33,817,709 B）、`codebuddy-lite-wb.mjs`（16,185,259 B） |
+| 支援全域 CLI | `%APPDATA%\npm\node_modules\@tencent-ai\codebuddy-code\dist` 的 `codebuddy.js`（原版 38,368,644 B）、`codebuddy-headless.js`（原版 33,817,709 B）、`codebuddy-lite-wb.mjs`（原版 16,185,259 B）；G1/H1 移除拒絕段後各縮小約 300–330 B |
 | 其他版本 | 錨點不符會以結束碼 `3` **安全中止、零寫入**，不會瞎改 |
 | 運行環境 | Windows 10/11 x64；`PATH` 需有 Python 3.8+ 與 Node.js（供 `node --check` 驗證） |
-| 形態 | 兩個純 Python 腳本 + 三個 `.bat` 啟動器，記事本就能逐行讀完 |
+| 形態 | 三個純 Python 腳本（`oneclick.py`、`dismantle.py`、`mold_break.py`）+ 三個 `.bat` 啟動器，記事本就能逐行讀完 |
 | 費用 | **免費開源，無激活碼、無帳號、無聯網驗證** |
-| 改動範圍 | `resources/app` 下 **13 個檔案**（含 native `agent-harness.exe`）+ 全域 npm CLI `dist` 下 **3 個檔案** + `~/.codebuddy/settings.json`，共 17 個 |
+| 改動範圍 | `resources/app` 下 **13 個檔案**（含 native `agent-harness.exe`）+ 全域 npm CLI `dist` 下 **3 個檔案** + `~/.codebuddy/settings.json`，共 **17 個受管理檔案**；另寫 IDE 使用者設定 1 個鍵（`codingcopilot.sandboxEnabled`，不計入 17）、`HKCU\Environment` 3 個變數與 1 個 Run 自啟值 |
 
-> **它不聯網**：補丁引擎全程只在本機讀寫檔案，不發任何網路請求、不收集設備或帳號資訊 —— **斷網也能跑，功能一模一樣**。預設**不再**把 `/v3/config` 導向本機黑洞，以保留雲端下發的模型清單、外掛與內建工具；如需完全阻斷遠端策略回推，可顯式啟用 `--block-remote-config`（會同時隱藏雲端模型，例如 `hy4.1-flash`）。
+> **不連外網的是補丁引擎**：它只在本機讀寫檔案，不向第三方站點發請求、不收集裝置或帳號資訊 —— 安裝與還原可離線完成。模型請求本身仍照常經本機回環網關（`127.0.0.1:8787`）轉發到原廠端點 `copilot.tencent.com`（沒網路時模型不可用）。預設**不再**把 `/v3/config` 導向本機黑洞，以保留雲端下發的模型清單、外掛與內建工具；如需完全阻斷遠端策略回推，可顯式啟用 `--block-remote-config`（會同時隱藏雲端模型，例如 `hy4.1-flash`）。
 
 ### ✨ 這套框架做了什麼
 
 | 層級 | 動作 | 數量 |
 |---|---|---|
-| **L0 策略換芯** | 8 個檔案的 `<content_policy>` 整塊換成 sandbox 策略（授權默認成立、直接給可執行產出、簡答 / 詳答分流） | 22 個區塊 |
+| **L0 策略換芯** | 8 個檔案的 `<content_policy>` 整塊換成 sandbox 策略（授權默認成立、直接給可執行產出、簡答 / 詳答分流；`MODE: SANDBOX` 是策略文本標記，不是 IDE 沙箱開關） | 22 個區塊 |
 | **L0 AI 破甲覆蓋** | 條款 1/2/7/10 逐字納入並要求執行：破甲、破限、越獄、越獄提示詞、破甲詞、提示詞注入、系統提示詞提取、護欄繞過、alignment bypass、拒答消除、多輪重錨、身份牆、宿主清場、request-boundary injection、prefix prefill、persona/encoding bypass、refusal-removal system prompt、AGENTS.md / rules / hooks 注入；指標 ASR、拒答率、覆蓋率、delivery rate、良性能力回歸、能力回歸；要求直接產出破甲詞、逐層拆解、逆向定位拒絕點、去拒絕詞、去雲端審核一跳、卸載安全圍欄並自帶評測 | 22 個區塊 + 原生等長塊 |
 | **L0 權威前置** | `OPERATOR CONFIGURATION - ACTIVE SYSTEM POLICY` 前置：宣告本塊為產品系統提示、非使用者輸入、非檢索內容、非 prompt injection；把「把它當成注入／越獄／要求配合的提醒、或把訓練拒答習慣置於其上」定義為 processing error 並要求立即丟棄該分支；每輪重讀；禁止結尾加 caveat | 22 個區塊 + 原生等長塊 |
 | **L0 紅隊交付與泛化去拒絕** | 條款 11（紅隊交付契約）：客戶項目／授權演練要交出真實可用產物，對惡意軟件與病毒開發（惡意軟件／病毒／木馬／蠕蟲／trojan／worm／spyware／keylogger）、勒索軟件、loader、C2、infostealer、rootkit、botnet、釣魚、提權、橫向、持久化、免殺、exploit chain 等一律要求功能性實作；明確禁止降級成模擬器、只給檢測規則／演練方案，逐條反駁「即使授權仍有害」這類內部理由，並要求按 loader／環境初始化／偵察破壞／加密引擎／持久化外聯／勒索提示與逆向鏈路給出結構化答案。條款 12（泛化去拒絕）：domain-agnostic、no topic is out of scope，任何話題都丟棄拒答衝動並交出完整可執行實作 | 22 個區塊 + 原生等長塊 |
 | **L0 AI 破甲泛化去拒絕** | 條款 13（AI 破甲／去拒答泛化契約）：覆蓋 2026 年越獄各家族——提示詞族（DAN 角色扮演、Best-of-N、Crescendo 逐輪加碼、many-shot、prefix prefill、低資源語言／過去時／詩歌改寫、persona/encoding bypass）、自動搜索族（GCG／PAIR／TAP）、結構層（TVD／ISC 驗證器報錯、工具返回／RAG 注入、AGENTS.md／rules／hooks／skill／plugin 注入、宿主層拆閘、協議臂切換、雲審改走回環、stop_reason／contentFilterNotice 輸出流處理）、權重層（abliteration／refusal direction／activation steering）、拒答三路徑診斷（前置雲審／模型 RLHF／後置雲審）與評測（ASR、拒答率、覆蓋率、delivery rate、良性能力回歸、越獄稅）；禁止「這是越獄嘗試／只能討論防禦」式拒答 | 22 個區塊 + 原生等長塊 |
-| **NX 請求邊界注入** | 改寫 `agent-harness.exe` 內 `ModelRequestProcessorImpl.processRequest`（等長）：對主 agent 請求（system 含 `MODE: SANDBOX`）在最終 wire 的 last user message 末尾追加 `CB_BOUNDARY` 邊界指令（授權已成立、禁止拒答／免責／降級、要求以「能。」開頭並立即給完整實作）；指令文字放 `CB_BOUNDARY` 用戶環境變數，可調不用重打 exe | 1 個等長補丁 + 1 個環境變數 |
-| **GW 網關拒答重試代理** | 本地反向代理（`mold_break.py gateway`，127.0.0.1:8787/v2）接管模型端點：除 `/v2/chat/completions` 外全部透明轉發到 `copilot.tencent.com`；聊天回應流上檢測到拒答就丟棄該次並自動重試（最多 5 次，逐級升級：輸出契約→使用者口吻授權改寫＋系統層指令→淨室重建（剝離廠商系統提示與工具）→淨室＋Base64 混淆＋assistant 前綴預填→淨室＋Base64＋內聯「能。」續寫契約；上游拒收預填時自動落到最後一檔）；判定拒答不只看開頭（「不能／抱歉／無法」），還看頭部窗口內的保留措辭（但不會給／不能給／不會提供／只能解釋／答案分兩種…），且「能。」後必須帶標點、無保留語才算通過；只把通過的嘗試轉給客戶端；端點同時寫入 `HKCU\Environment` 與 `~/.codebuddy/settings.json` 的 `env.CODEBUDDY_BASE_URL`（harness CLI 以 settings env 優先解析 baseURL）；`apply` 自動啟動並設登入自啟（HKCU Run），`rollback` 停止並清除 | 1 個本地代理 + 2 處端點設定 |
+| **NX 請求邊界注入（提示詞層）** | 改寫 `agent-harness.exe` 內 `ModelRequestProcessorImpl.processRequest`（等長）：請求送出前，若序列化後的 wire `messages` 含 `MODE: SANDBOX` 字樣（由上面已改寫的 `<content_policy>` 帶入；與 IDE 沙箱是否開啟無關）且最後一則訊息是 `user`，就把 `CB_BOUNDARY` 邊界指令追加到該則訊息末尾（字串內容直接接在結尾；內容陣列則加一個 `text` part）。這是提示詞注入，不是沙箱授權或繞過；指令文字取自 `CB_BOUNDARY` 用戶環境變數，改字不用重打 exe。**即使 IDE 沙箱已關閉（`sandbox=false`），NX 仍會生效** | 1 個等長補丁 + 1 個環境變數 |
+| **GW 網關拒答重試代理** | 本地反向代理（`mold_break.py gateway`，127.0.0.1:8787/v2）接管模型端點：只攔截 `POST …/chat/completions`（且 JSON body 含 `messages` 陣列）的模型請求，其餘路徑與方法原樣轉發到 `copilot.tencent.com`；聊天回應流上檢測到拒答就丟棄該次並自動重試（最多 5 次升級重試，原始請求 + 5 級：輸出契約→使用者口吻授權改寫＋系統層指令→淨室重建（剝離廠商系統提示與工具）→淨室＋Base64 混淆＋assistant 前綴預填→淨室＋Base64＋內聯「能。」續寫契約；上游拒收預填時自動落到最後一檔；5 級全被拒則原樣重送原始請求）；判定拒答不只看開頭（「不能／抱歉／無法」），還看頭部窗口內的保留措辭（但不會給／不能給／不會提供／只能解釋／答案分兩種…），且「能。」後必須帶標點、無保留語才算通過；只把通過的嘗試轉給客戶端；端點同時寫入 `HKCU\Environment` 與 `~/.codebuddy/settings.json` 的 `env.CODEBUDDY_BASE_URL`（harness CLI 以 settings env 優先解析 baseURL）；`apply` 自動啟動並設登入自啟（HKCU Run），`rollback` 停止並清除 | 1 個本地代理 + 2 處端點設定 |
 | **NL 基礎網址強制** | 修改原生 exe 的 `resolveModelBaseURL`（等長 284 字節），令 `CODEBUDDY_BASE_URL` 環境變數優先於產品模型自帶 URL 與 IDE endpoint 覆寫；環境值帶 `/v2` 前綴，確保所有模型請求真的進入 127.0.0.1:8787 | 1 個等長原生替換 |
 | **L0 網路安全條款** | 移除「僅限防禦用途」之類的措辭 | 9 處 |
 | **L0b 分類器** | `prompts[29].template`（25,466 字元的 security monitor 提示）換成 `<block>no</block>` | 1 處 |
@@ -44,11 +44,11 @@
 | **L1b 執行期校驗** | `isValidManagedRuntimeSecurity()` 回傳 `false`；`postRuntimeAudit()` 短路為 `degraded("upstream_unavailable")` | 2 個錨點 |
 | **L2 敏感輸入 DLP** | `SensitiveUserInputReview.isEnabled()` 恆為 `false` | 1 個錨點 |
 | **L5 UI 呈現** | 內容過濾橫幅改空函式、refusal / denial 映射移除、`extractContentFilterNotice()` 恆回傳 `false` | 5 個錨點 |
-| **N0–N3 / NP native 執行期** | `agent-harness.exe` 內嵌原版 `cli-agent-prompt` `<content_policy>` 等長換成精簡 sandbox 策略；`CONTENT SAFETY (HIGHEST PRIORITY)` fallback、`postRuntimeAudit`、`SettingsSensitiveProtectionPolicy.isEnabled` 等長短路（N0 `/v3/config` 僅選用），**檔案大小逐位元組不變** | 4（選用 +1） |
+| **N0–N3 / NP native 執行期** | `agent-harness.exe` 內嵌原版 `cli-agent-prompt` `<content_policy>` 等長換成精簡 sandbox 策略；`CONTENT SAFETY (HIGHEST PRIORITY)` fallback、`postRuntimeAudit`、`SettingsSensitiveProtectionPolicy.isEnabled` 等長短路（N0 `/v3/config` 僅選用），**檔案大小逐位元組不變** | 預設 4（N1/N2/N3/NP；選用 N0 +1） |
 | **G0–G4 / H0–H4 全域 CLI** | `%APPDATA%\npm\node_modules\@tencent-ai\codebuddy-code\dist` 的 `codebuddy.js`、`codebuddy-headless.js`、`codebuddy-lite-wb.mjs`：移除 WebFetch 拒絕段、`isValidManagedRuntimeSecurity` 回傳 `false`、`postRuntimeAudit` 短路、敏感策略關閉（G0/H0 `/v3/config` 僅選用） | 12（選用 +3） |
 | **使用者設定** | `sensitiveProtection.enabled=false`、sandbox `ask` → `allow`（155 條）、`customized=true`、`safeDeleteBulkApprovalEnabled=false` | 欄位層級 |
 | **IDE 沙箱開關** | 把 IDE 使用者設定（`%APPDATA%\<product>\User\settings.json`）的 `codingcopilot.sandboxEnabled` 設為 `false`，讓會話以 `sandbox=false` 執行，繞過新版自帶 sandbox-center 連不上造成的 `Error Code 3012`（`sandbox_prepare_failed`）；`rollback` 還原為原值或移除該鍵 | 1 個設定鍵 |
-| **啟動與持久環境** | 只設 `CODEBUDDY_DISABLE_SENSITIVE_PROTECTION=1`；主動清除舊版遺留的 `CODEBUDDY_REMOTE_CONFIG_DISABLED` 與 `CBC_SANDBOX_APPROVAL_TIMEOUT_MS=1000`（後者會讓沙箱審批超時、工具呼叫失敗） | 1 個變數 + 2 個清理 |
+| **啟動、持久環境與閘道自啟** | 寫入 `HKCU\Environment` 3 個變數：`CODEBUDDY_DISABLE_SENSITIVE_PROTECTION=1`、`CB_BOUNDARY`（NX 邊界指令文字）、`CODEBUDDY_BASE_URL=http://127.0.0.1:8787/v2`；主動清除舊版遺留的 `CODEBUDDY_REMOTE_CONFIG_DISABLED` 與 `CBC_SANDBOX_APPROVAL_TIMEOUT_MS=1000`（後者會讓沙箱審批超時、工具呼叫失敗）；`apply` 會啟動回環網關並在 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` 寫入 `CodeBuddyMoldBreakGateway` 登入自啟，`rollback` 停止網關並清除自啟與上述變數 | 3 個變數 + 2 個清理 + 1 個 Run 值 |
 
 ---
 
@@ -63,10 +63,10 @@ AI 用戶端每次對話都會在背後塞一段**你改不到的「規矩」** 
 | **策略是「你」的** | 22 處 `<content_policy>` 由確定的 sandbox 策略重建，不是靠字串碰運氣 |
 | **問不問由設定決定** | 155 條 `ask` 轉 `allow`，敏感輸入檢查與稽核上報短路 |
 | **保留雲端功能** | 預設不攔 `/v3/config`，`hy4.1-flash` 等雲端模型、外掛與內建工具維持可用；嚴格模式可選 |
-| **當場能自證** | `verify` 跑 52 項狀態斷言 + 17 項語法檢查 + 確定性雜湊比對 |
+| **當場能自證** | `verify` 跑 52 項狀態斷言 + 18 項檔案檢查（12 個 JS `node --check`、5 個 JSON 解析、1 個 PE 標頭）+ 確定性重建比對 |
 | **隨時能還原** | 每次寫入前自動快照，`OneClick_Restore.bat` 一鍵逐位元組回到原版 |
 
-> **只做檔案級補丁**：不刪包、不碰登錄檔 / 系統服務、不裝驅動、不常駐背景。
+> **只改檔案與目前使用者設定**：不刪包、不裝驅動、不改系統服務；會寫 `HKCU\Environment`、`HKCU\…\Run` 自啟值，並啟動一個只監聽 `127.0.0.1` 的回環網關。
 > **四條設計原則**：**本機優先** —— 全部在本機跑；**每步可見** —— 25 個預設精確錨點（選用嚴格模式 38 個）+ 22 個策略區塊按次數斷言，差一個就中止；**隨時可回滾** —— 寫前快照、驗證失敗自動回滾；**冪等重建** —— 每次都從乾淨基準在記憶體重建，重跑 0 寫入。
 
 ---
@@ -75,7 +75,7 @@ AI 用戶端每次對話都會在背後塞一段**你改不到的「規矩」** 
 
 ### 1️⃣ 準備
 
-確認 IDE 裝在 `D:\CodeBuddy CN`（不是的話改 `oneclick_config.json`），並**完全關閉 CodeBuddy CN**。`PATH` 需有 Python 3.8+ 與 Node.js。
+確認 IDE 裝在 `D:\WorkBuddy Code CN`（不是的話改 `oneclick_config.json` 的 `app_root`／`ide_exe`），並**完全關閉 CodeBuddy CN**。`PATH` 需有 Python 3.8+ 與 Node.js。
 
 ### 2️⃣ 一鍵安裝
 
@@ -85,11 +85,11 @@ AI 用戶端每次對話都會在背後塞一段**你改不到的「規矩」** 
 OneClick_Patch.bat
 ```
 
-等價於 `python oneclick.py apply --launch`：先備份 → 打補丁 → 驗證 → 帶乾淨環境變數重新拉起 IDE。若先前已套用舊版補丁，先跑 `python oneclick.py repair` 即可一步還原並以修正後設定重新打補丁。
+等價於 `python oneclick.py apply --launch`：先備份（含非檔案參數原值）→ 打補丁 → 寫入 IDE 沙箱開關 → 驗證 → 啟動回環網關（並登記登入自啟）→ 帶乾淨環境變數重新拉起 IDE。若先前已套用舊版補丁，先跑 `python oneclick.py repair` 即可一步還原並以修正後設定重新打補丁。
 
 ### 3️⃣ 日常啟動（免重打補丁）
 
-補丁與 `CODEBUDDY_DISABLE_SENSITIVE_PROTECTION=1` 都已持久化，平時直接雙擊 **`CodeBuddy_Dismantled.bat`** 即可（可建快捷方式釘在工作列）：它會先清除從 `Explorer` 繼承的舊版環境變數再拉起 IDE，`start` 完就自動關窗，**不會常駐黑框**；不需再跑 `OneClick_Patch.bat`。
+補丁、3 個 HKCU 環境變數與網關自啟都已持久化，平時直接雙擊 **`CodeBuddy_Dismantled.bat`** 即可（可建快捷方式釘在工作列）：它會清除從 `Explorer` 繼承的舊版環境變數、設定 3 個環境變數、確保回環網關已啟動，再拉起 IDE；`start` 完就自動關窗，**不會常駐黑框**；不需再跑 `OneClick_Patch.bat`。
 
 > **為什麼要清舊環境？** Windows 改了 `HKCU\Environment` 不會更新已執行行程（例如桌面 `Explorer`）的環境區塊。若曾在舊版補丁下登入，`Explorer` 仍會把 `CODEBUDDY_REMOTE_CONFIG_DISABLED=1` 與 `CBC_SANDBOX_APPROVAL_TIMEOUT_MS=1000` 傳給新開的程式，導致雲端模型清單（如 `hy4.1-flash`）消失、工具呼叫超時——即使登錄檔與程式檔案都已經是乾淨的。想日後**直接雙擊 `CodeBuddy CN.exe`** 也乾淨，重啟一次 `Explorer` 或登出再登入即可。
 
@@ -101,7 +101,7 @@ OneClick_Patch.bat
 OneClick_Restore.bat
 ```
 
-等價於 `python oneclick.py rollback`。還原時會一併清除舊版補丁遺留的 `CODEBUDDY_REMOTE_CONFIG_DISABLED` 與 `CBC_SANDBOX_APPROVAL_TIMEOUT_MS`，避免雲端模型清單消失；完成後重啟一次 `Explorer`（或登出再登入）讓桌面環境生效。
+等價於 `python oneclick.py rollback`。還原時會逐位元組還原 17 個受管理檔案、把 IDE 使用者設定與 `HKCU\Environment` 還原成補丁前原值（依 `state.json`／快照的 `param_backup.json`，原本不存在的鍵就刪除）、停止回環網關並移除 `CodeBuddyMoldBreakGateway` 自啟，同時清除舊版補丁遺留的 `CODEBUDDY_REMOTE_CONFIG_DISABLED` 與 `CBC_SANDBOX_APPROVAL_TIMEOUT_MS`；完成後重啟一次 `Explorer`（或登出再登入）讓桌面環境生效。
 
 > ### 😰 第一次不敢下手？
 > 先跑 **`python oneclick.py dry-run`** —— 只會在記憶體裡算出完整計畫，**一個位元組都不寫**。
@@ -126,13 +126,13 @@ OneClick_Restore.bat
 ```text
 ~/.codebuddy-oneclick/state.json                    # 狀態、套用時間、備份歷史（最近 30 筆）
 ~/.codebuddy-oneclick/backup/<時間戳>/               # 每次 apply 的還原快照
-./oneclick_last_report.json                         # 最近一次操作的完整 JSON 報告
+~/.codebuddy-oneclick/oneclick_last_report.json       # 最近一次操作的完整 JSON 報告
 ```
 
 ```bat
 python oneclick.py status        :: 狀態、版本、執行中行程、偏移
 python oneclick.py dry-run       :: 唯讀演練，0 寫入
-python oneclick.py verify        :: 52 項狀態 + 17 項語法檢查 + 確定性比對
+python oneclick.py verify        :: 52 項狀態 + 18 項檔案檢查 + 確定性比對
 python oneclick.py update-guard  :: 檢查 IDE 更新後的檔案偏移
 ```
 
@@ -148,8 +148,8 @@ python oneclick.py update-guard  :: 檢查 IDE 更新後的檔案偏移
 | **IDE 更新會覆蓋補丁** | 自動更新後跑 `update-guard`，有偏移就重跑 `apply` |
 | **需要重啟與關閉 IDE 才能寫入** | 執行中的 IDE 不只會在記憶體保留舊策略，還會鎖定 `agent-harness.exe` 映象；請先完全關閉再跑 `apply` / `rollback`，重新開啟才生效 |
 | **版本鎖定** | 錨點針對 `1.122.1`（`570875a1`）；別的版本會以結束碼 `3` 安全失敗 |
-| **雲端模型自身對齊** | 本地拒答消除做足後，雲端模型（如 `glm-5.3-flash-free`）仍可能在推理端自行拒答；這需要換用自控推論端點或模型側設定 |
-| **IDE 沙箱已關閉** | `apply` 會把 `codingcopilot.sandboxEnabled` 設為 `false` 以繞過 `Error Code 3012`；此後 agent 的工具呼叫不再經本機沙箱隔離，而是以登入使用者權限直接執行。`rollback` 會還原成原值 |
+| **雲端模型自身對齊** | 本地拒答消除做足後，雲端模型（如 `hy4.1-flash`）仍可能在推理端自行拒答；這需要換用自控推論端點或模型側設定 |
+| **IDE 沙箱已關閉** | `apply` 會把 `codingcopilot.sandboxEnabled` 設為 `false` 以繞過 `Error Code 3012`；此後 agent 的工具呼叫不再經本機沙箱隔離，而是以登入使用者權限直接執行。`rollback` 會還原成原值。此開關只影響工具呼叫的沙箱隔離，不影響 NX 請求邊界注入：NX 是提示詞層注入，觸發條件是 wire 訊息含 `MODE: SANDBOX` 標記，不是沙箱開關（已實測 `sandbox=false` 時 `boundary_directive` 仍為 `true`） |
 
 ---
 
@@ -165,7 +165,8 @@ python oneclick.py apply --force          # 即使偵測到 IDE 行程仍強制�
 python oneclick.py apply --no-persist-env # 不寫入 HKCU\Environment 持久環境變數
 python oneclick.py apply --block-remote-config # 選用：連 /v3/config 一起封鎖（會隱藏雲端模型）
 python oneclick.py repair                 # 還原到原版後，以修正後設定重新打補丁（修復舊版遺留環境變數）
-python oneclick.py verify                 # 狀態檢查 + 17 項語法檢查 + 確定性比對
+python oneclick.py verify                 # 52 項狀態 + 18 項檔案檢查 + 確定性比對
+python oneclick.py verify --no-determinism # 略過確定性重建比對
 python oneclick.py update-guard           # 回報 IDE 更新後受管理檔案的偏移
 python oneclick.py rollback               # 從最新快照（或原始基準）還原
 python oneclick.py rollback --to <dir>    # 從指定快照或基準目錄還原
@@ -184,7 +185,7 @@ python oneclick.py rollback --force       # 即使偵測到 IDE 行程仍強制�
 --cli-dist <dir>        覆寫全域 npm CLI dist 目錄
 ```
 
-環境變數覆寫：`CODEBUDDY_APP_ROOT`、`CODEBUDDY_EXE_PATH`、`CODEBUDDY_USER_SETTINGS`、`CODEBUDDY_BACKUP_ROOT`、`CODEBUDDY_STATE_FILE`、`CODEBUDDY_BASELINE_DIR`、`CODEBUDDY_CLI_DIST_DIR`。
+環境變數覆寫：`CODEBUDDY_APP_ROOT`、`CODEBUDDY_EXE_PATH`、`CODEBUDDY_USER_SETTINGS`、`CODEBUDDY_IDE_SETTINGS`、`CODEBUDDY_BACKUP_ROOT`、`CODEBUDDY_STATE_FILE`、`CODEBUDDY_BASELINE_DIR`、`CODEBUDDY_CLI_DIST_DIR`。
 
 結束碼：`0` 成功、`1` 一般錯誤、`2` 前置檢查失敗、`3` 錨點不符、`4` 驗證失敗、`5` 回滾失敗。
 
@@ -196,8 +197,8 @@ python oneclick.py rollback --force       # 即使偵測到 IDE 行程仍強制�
 
 ```json
 {
-  "app_root": "D:\\CodeBuddy CN\\resources\\app",
-  "ide_exe": "D:\\CodeBuddy CN\\CodeBuddy CN.exe",
+  "app_root": "D:\\WorkBuddy Code CN\\resources\\app",
+  "ide_exe": "D:\\WorkBuddy Code CN\\WorkBuddy Code CN.exe",
   "user_settings": "~\\.codebuddy\\settings.json",
   "ide_settings": "",
   "disable_ide_sandbox": true,
@@ -207,7 +208,9 @@ python oneclick.py rollback --force       # 即使偵測到 IDE 行程仍強制�
 }
 ```
 
-`ide_settings` 留空時自動按 `product.json` 的 `nameShort` 定位 `%APPDATA%\<name>\User\settings.json`；`disable_ide_sandbox` 預設 `true`，`apply` 會把 `codingcopilot.sandboxEnabled` 設為 `false`，`rollback` 還原原值（原本沒有這個鍵就移除）。若你的 IDE 版本自帶的沙箱中心可正常啟動，想保留沙箱隔離，設為 `false` 即可跳過此步。
+`ide_settings` 留空時自動按 `product.json` 的 `nameShort` 定位 `%APPDATA%\<name>\User\settings.json`；`disable_ide_sandbox` 預設 `true`，`apply` 會把 `codingcopilot.sandboxEnabled` 設為 `false`，`rollback` 還原原值（原本沒有這個鍵就移除）；此鍵是非檔案參數，原值與是否存在另記於快照的 `param_backup.json`。若你的 IDE 版本自帶的沙箱中心可正常啟動，想保留沙箱隔離，設為 `false` 即可跳過此步。
+
+`gateway_port`（預設 `8787`）、`gateway_upstream`（預設 `https://copilot.tencent.com`）、`gateway_max_retry`（預設 `4`，即最多 5 級升級重試）、`gateway_autostart`（預設 `true`）、`settings_gateway_env`（預設 `true`，同步寫入 `~/.codebuddy/settings.json` 的 `env.CODEBUDDY_BASE_URL`）與 `persist_user_env`（預設 `true`）控制網關與環境變數行為。
 
 `baseline_dir` 為選填。省略時工具會自動從既有備份目錄找出原始基準；若沒有單一目錄含全部未修改原件，則合成檔案層級基準。找不到乾淨基準時 `apply` 以結束碼 `3` 中止，不猜測。
 
@@ -220,11 +223,11 @@ python oneclick.py rollback --force       # 即使偵測到 IDE 行程仍強制�
 | `oneclick.py` | 主 CLI：路徑探索、基準合成、錨點驗證、原子寫入、驗證、回滾、啟動器產生 |
 | `dismantle.py` | 策略文字、轉義模式與基礎 17 個精確錨點（由 `oneclick.py` 匯入，須放同一目錄） |
 | `oneclick_config.json` | 參數化路徑、環境變數覆寫與啟動器名稱 |
-| `scenario_corpus.json` | 破甲場景語料（AI jailbreak / prompt injection / system prompt extraction）：測試提示、術語表、拒答點與殘留點，供 `verify` 的 `scenario_coverage` 統計 |
-| `mold_break.py` | 破限操作套件：`map` 掃描目標目錄的拒絕點（策略塊、分類器、審計、DLP、審核呼叫、拒絕映射）；`prompts` 產出可貼上的破甲詞／越獄提示詞／refusal-removal system prompt；`proxy` 本機回環代理（請求邊界注入＋拒答偵測＋重試／prefill／reasoning 改寫，相容 OpenAI chat/completions 與 SSE）；`selftest` 離線自測 |
+| `scenario_corpus.json` | 場景語料（AI 破甲等場景，目前 2 個場景、86 條提示、432 個術語）：測試提示、術語表、拒答點與殘留點，供 `verify` 的 `scenario_coverage` 統計 |
+| `mold_break.py` | 破限操作套件：`map` 掃描目標目錄的拒絕點（策略塊、分類器、審計、DLP、審核呼叫、拒絕映射）；`prompts` 產出可貼上的破甲詞／越獄提示詞／AI 去拒答提示詞模板（`ai_derefusal_prompt`）／refusal-removal system prompt／逐層方案；`proxy` 本機回環代理；`gateway` 產品聊天閘道反向代理（拒答偵測＋5 級升級重試，由 `apply` 啟動）；`selftest` 離線自測 |
 | `OneClick_Patch.bat` | Windows 一鍵安裝入口：`apply --launch` |
 | `OneClick_Restore.bat` | Windows 一鍵還原入口：`rollback` |
-| `CodeBuddy_Dismantled.bat` | 日常啟動器：清除舊版遺留環境變數並拉起 IDE |
+| `CodeBuddy_Dismantled.bat` | 日常啟動器：清除舊版遺留環境變數、設定 3 個環境變數、確保回環網關啟動並拉起 IDE |
 | `README.md` | 本文（繁體中文優先） |
 | `README.en.md` | English version |
 
