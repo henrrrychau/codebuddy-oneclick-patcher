@@ -929,6 +929,7 @@ def user_env_restore(previous: dict[str, str | None] | None) -> dict:
     if not previous or os.name != "nt":
         return {"restored": False}
     import winreg
+    deleted_untracked = []
     with winreg.CreateKey(winreg.HKEY_CURRENT_USER, "Environment") as k:
         for key, val in previous.items():
             if val is None:
@@ -938,8 +939,17 @@ def user_env_restore(previous: dict[str, str | None] | None) -> dict:
                     pass
             else:
                 winreg.SetValueEx(k, key, 0, winreg.REG_SZ, str(val))
+        # Keys introduced by a later patch version are absent from an older recorded
+        # baseline; leaving them behind would let a rolled-back install keep CB_BOUNDARY.
+        for key in PERSISTENT_ENV_KEYS:
+            if key not in previous:
+                try:
+                    winreg.DeleteValue(k, key)
+                    deleted_untracked.append(key)
+                except OSError:
+                    pass
     _broadcast_env_change()
-    return {"restored": True, "keys": sorted(previous)}
+    return {"restored": True, "keys": sorted(previous), "removed_untracked": deleted_untracked}
 
 
 def verify_state(cfg: dict, check_determinism: bool = True) -> dict:
