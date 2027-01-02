@@ -1152,6 +1152,11 @@ def clean_inherited_env(env: dict, cfg: dict) -> tuple[dict, list[str]]:
     stale = stale_env_keys(cfg)
     for k in stale:
         env.pop(k, None)
+    # Electron/Node runtime overrides inherited from an embedded terminal (agent shell,
+    # IDE task runner): ELECTRON_RUN_AS_NODE makes the GUI binary exit immediately as Node.
+    for k in ("ELECTRON_RUN_AS_NODE", "NODE_OPTIONS"):
+        if env.pop(k, None) is not None:
+            stale.append(k)
     env.update(cfg["env_vars"])
     return env, stale
 
@@ -1163,6 +1168,7 @@ def write_launchers(cfg: dict, live: dict) -> dict:
                 "skipped": "custom state path; repository launchers left untouched"}
     exe = str(live["ide_exe"])
     clear_lines = [f'set "{k}="' for k in stale_env_keys(cfg)]
+    clear_lines += ['set "ELECTRON_RUN_AS_NODE="', 'set "NODE_OPTIONS="']
     env_lines = [f'set "{k}={v}"' for k, v in cfg["env_vars"].items()]
     patch_bat = TOOLKIT / cfg["launcher_name"]
     make_bat(patch_bat, [
