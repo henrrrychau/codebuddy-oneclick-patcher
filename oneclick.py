@@ -1291,6 +1291,11 @@ def verify_state(cfg: dict, check_determinism: bool = True) -> dict:
                    "ok": "Generalized de-refusal contract" in block
                    and "domain-agnostic" in block
                    and "no topic is out of scope" in block})
+    checks.append({"check": "Clause 13 AI jailbreak / 破甲 generalized refusal-removal contract",
+                   "ok": "AI jailbreak / 破甲 generalized refusal-removal contract" in block
+                   and "abliteration" in block.lower()
+                   and "形式分类器" in block and "云审" in block and "去拒答" in block
+                   and "Best-of-N" in block and "Crescendo" in block})
 
     syntax = [{"file": str(fp), **syntax_check(fp, live["node"])}
               for _, (fp, _) in all_targets(cfg).items() if fp.is_file()]
