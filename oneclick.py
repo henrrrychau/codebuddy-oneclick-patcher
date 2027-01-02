@@ -18,9 +18,9 @@ Single entry point for the entire guardrail dismantling pipeline:
     python oneclick.py update-guard Compare current managed hashes against the last applied state
 
 Two selectable modes (config `gateway_enabled`, or `--gateway` / `--no-gateway` on apply/repair):
+    gateway_enabled=false  Pure prompt/file patches only; no listener, no CODEBUDDY_BASE_URL override (default)
     gateway_enabled=true   Prompt/file patches + 127.0.0.1 loopback dynamic modifier
                            (visible black console window by default; `gateway_console=false` hides it)
-    gateway_enabled=false  Pure prompt/file patches only; no listener, no CODEBUDDY_BASE_URL override
 
 Remote /v3/config blackholing is opt-in (--block-remote-config or block_remote_config=true)
 because it also strips server-delivered model catalogs, plugin manifests and built-in tools.
@@ -333,10 +333,10 @@ DEFAULT_CONFIG = {
     "cli_dist_dir": r"%APPDATA%\npm\node_modules\@tencent-ai\codebuddy-code\dist",
     "persist_user_env": True,
     "block_remote_config": False,
-    # Two independent modes:
-    #   gateway_enabled=True  -> prompt/file patches + 127.0.0.1 loopback dynamic modifier
+    # Two independent modes (default: pure prompt/file patches, no 127.0.0.1 listener):
     #   gateway_enabled=False -> prompt/file patches only, no listener at all
-    "gateway_enabled": True,
+    #   gateway_enabled=True  -> prompt/file patches + 127.0.0.1 loopback dynamic modifier
+    "gateway_enabled": False,
     # Visible black console window for the 127.0.0.1 listener (live request log).
     "gateway_console": True,
     "gateway_port": 48787,
@@ -1573,8 +1573,8 @@ def gateway_fingerprint() -> str:
 
 
 def gateway_enabled(cfg: dict) -> bool:
-    """Whether the 127.0.0.1 dynamic modification listener is active."""
-    return bool(cfg.get("gateway_enabled", True))
+    """Whether the 127.0.0.1 dynamic modification listener is active (off by default)."""
+    return bool(cfg.get("gateway_enabled", False))
 
 
 def active_env_vars(cfg: dict) -> dict:

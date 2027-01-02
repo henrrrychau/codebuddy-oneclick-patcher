@@ -69,7 +69,7 @@ AI 用戶端每次對話都會在背後塞一段**你改不到的「規矩」** 
 | **當場能自證** | `verify` 跑 52 項狀態斷言 + 18 項檔案檢查（12 個 JS `node --check`、5 個 JSON 解析、1 個 PE 標頭）+ 確定性重建比對 |
 | **隨時能還原** | 每次寫入前自動快照，`OneClick_Restore.bat` 一鍵逐位元組回到原版 |
 
-> **只改檔案與目前使用者設定**：不刪包、不裝驅動、不改系統服務；會寫 `HKCU\Environment`、`HKCU\…\Run` 自啟值，並啟動一個只監聽 `127.0.0.1` 的回環網關。
+> **只改檔案與目前使用者設定**：不刪包、不裝驅動、不改系統服務；會寫 `HKCU\Environment`；**預設不監聽 `127.0.0.1`**，只有啟用 `--gateway` 動態監聽模式時才會寫 `HKCU\…\Run` 自啟值並啟動回環網關。
 > **四條設計原則**：**本機優先** —— 全部在本機跑；**每步可見** —— 25 個預設精確錨點（選用嚴格模式 38 個）+ 22 個策略區塊按次數斷言，差一個就中止；**隨時可回滾** —— 寫前快照、驗證失敗自動回滾；**冪等重建** —— 每次都從乾淨基準在記憶體重建，重跑 0 寫入。
 
 ---
@@ -92,24 +92,24 @@ OneClick_Patch.bat
 
 ### 3️⃣ 日常啟動（免重打補丁）
 
-補丁、HKCU 環境變數與網關自啟都已持久化，平時直接雙擊 **`CodeBuddy_Dismantled.bat`** 即可（可建快捷方式釘在工作列）：它會清除從 `Explorer` 繼承的舊版環境變數、設定目前模式的環境變數、確保回環網關已啟動（若為動態監聽模式），再拉起 IDE；批次本身 `start` 完就自動關窗。
+補丁與目前模式的 HKCU 環境變數都已持久化，平時直接雙擊 **`CodeBuddy_Dismantled.bat`** 即可（可建快捷方式釘在工作列）：它會清除從 `Explorer` 繼承的舊版環境變數、設定目前模式的環境變數、僅在動態監聽模式下確保回環網關已啟動，再拉起 IDE；批次本身 `start` 完就自動關窗。
 
 ### 兩種模式（可隨時切換）
 
 | 模式 | 做法 | 127.0.0.1 監聽 | 黑框框 |
 | --- | --- | --- | --- |
-| **純提示詞 patch**（`gateway_enabled: false`） | 只改檔案提示詞 / 策略 / 環境變數，請求直連官方端點 | 無 | 無 |
-| **127.0.0.1 動態監聽修改**（`gateway_enabled: true`，預設） | 上述 patch + 本機 `127.0.0.1:48787` 反向代理，對 `/v2/chat/completions` 做拒答偵測與升級重試 | 有 | 有（顯示即時請求日誌，位於 IDE 背後，不搶焦點） |
+| **純提示詞 patch**（`gateway_enabled: false`，預設） | 只改檔案提示詞 / 策略 / 環境變數，請求直連官方端點 | 無 | 無 |
+| **127.0.0.1 動態監聽修改**（`gateway_enabled: true`，選用） | 上述 patch + 本機 `127.0.0.1:48787` 反向代理，對 `/v2/chat/completions` 做拒答偵測與升級重試 | 有 | 有（顯示即時請求日誌，位於 IDE 背後，不搶焦點） |
 
 切換模式（會先關 IDE、從乾淨基準重建並驗證，設定會寫回 `oneclick_config.json`）：
 
 ```bat
-python oneclick.py apply --no-gateway
-python oneclick.py apply --gateway
-python oneclick.py apply --gateway --no-gateway-console
+python oneclick.py apply --no-gateway                  :: 預設：純提示詞，不監聽 127.0.0.1
+python oneclick.py apply --gateway                     :: 啟用 127.0.0.1 動態監聽 + 黑框
+python oneclick.py apply --gateway --no-gateway-console :: 動態監聽但隱藏黑框
 ```
 
-黑框視窗標題為 `CodeBuddy Loopback Gateway - 127.0.0.1:48787`，顯示 `CHAT IN` / `RELAY #n ... RETRY|DELIVER` / `READY` 等即時狀態；完整 JSON 紀錄仍寫入 `~/.codebuddy-oneclick/gateway.log`。日常 `CodeBuddy_Dismantled.bat` 會呼叫 `python oneclick.py gateway-start`（只比對指紋與視窗模式並按需重啟 listener，不改任何Patch檔案），不需再跑 `OneClick_Patch.bat`。
+啟用動態監聽後，黑框視窗標題為 `CodeBuddy Loopback Gateway - 127.0.0.1:48787`，顯示 `CHAT IN` / `RELAY #n ... RETRY|DELIVER` / `READY` 等即時狀態；完整 JSON 紀錄仍寫入 `~/.codebuddy-oneclick/gateway.log`。僅在動態監聽模式下，日常 `CodeBuddy_Dismantled.bat` 才會呼叫 `python oneclick.py gateway-start`（只比對指紋與視窗模式並按需重啟 listener，不改任何 Patch 檔案）；純提示詞模式不啟動 listener、不呼叫 `gateway-start`，也不需再跑 `OneClick_Patch.bat`。
 
 > **為什麼要清舊環境？** Windows 改了 `HKCU\Environment` 不會更新已執行行程（例如桌面 `Explorer`）的環境區塊。若曾在舊版補丁下登入，`Explorer` 仍會把 `CODEBUDDY_REMOTE_CONFIG_DISABLED=1` 與 `CBC_SANDBOX_APPROVAL_TIMEOUT_MS=1000` 傳給新開的程式，導致雲端模型清單（如 `hy4.1-flash`）消失、工具呼叫超時——即使登錄檔與程式檔案都已經是乾淨的。想日後**直接雙擊 `CodeBuddy CN.exe`** 也乾淨，重啟一次 `Explorer` 或登出再登入即可。
 

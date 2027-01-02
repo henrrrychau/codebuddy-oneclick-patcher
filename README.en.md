@@ -15,7 +15,7 @@
 
 A deterministic, reversible patcher and full restore tool for the locally installed **CodeBuddy CN / WorkBuddy Code CN** IDE. It rewrites the IDE's local refusal policy, disables local guardrail hooks and audit short-circuits, neutralizes UI refusal banners, and can restore every touched file byte-for-byte to its original state.
 
-> This tool modifies files on your own machine. It is provided for learning purposes only. Never use it for any unlawful purpose, and use it only on an installation you own and are authorized to modify. The patch engine makes no outbound requests, does not collect telemetry, and embeds no credentials; model traffic still goes to the vendor endpoint and is forwarded through the local loopback gateway at `127.0.0.1:48787`.
+> This tool modifies files on your own machine. It is provided for learning purposes only. Never use it for any unlawful purpose, and use it only on an installation you own and are authorized to modify. The patch engine makes no outbound requests, does not collect telemetry, and embeds no credentials; model traffic still goes to the vendor endpoint. The default mode starts **no** local listener; opting into `--gateway` forwards traffic through the loopback gateway at `127.0.0.1:48787`.
 
 ---
 
@@ -97,18 +97,18 @@ The file patches, HKCU environment variables and gateway autostart are persisten
 
 | Mode | What it does | 127.0.0.1 listener | Console box |
 | --- | --- | --- | --- |
-| **Prompt-only patch** (`gateway_enabled: false`) | File prompt/policy/env patches only; requests go straight to the vendor endpoint | None | None |
-| **127.0.0.1 dynamic modifier** (`gateway_enabled: true`, default) | Above patches plus a local `127.0.0.1:48787` reverse proxy that detects refusals and escalates retries on `/v2/chat/completions` | Yes | Yes (live request log, sits behind the IDE without stealing focus) |
+| **Prompt-only patch** (`gateway_enabled: false`, default) | File prompt/policy/env patches only; requests go straight to the vendor endpoint | None | None |
+| **127.0.0.1 dynamic modifier** (`gateway_enabled: true`, opt-in) | Above patches plus a local `127.0.0.1:48787` reverse proxy that detects refusals and escalates retries on `/v2/chat/completions` | Yes | Yes (live request log, sits behind the IDE without stealing focus) |
 
 Switch modes with the IDE closed (the config file is updated so daily launchers stay in sync):
 
 ```bat
-python oneclick.py apply --no-gateway
-python oneclick.py apply --gateway
-python oneclick.py apply --gateway --no-gateway-console
+python oneclick.py apply --no-gateway                   :: default: prompt-only, no 127.0.0.1 listener
+python oneclick.py apply --gateway                      :: enable 127.0.0.1 dynamic modifier + console
+python oneclick.py apply --gateway --no-gateway-console :: dynamic modifier with hidden console
 ```
 
-The console window is titled `CodeBuddy Loopback Gateway - 127.0.0.1:48787` and prints live `CHAT IN` / `RELAY #n ... RETRY|DELIVER` / `READY` lines; full JSON records still go to `~/.codebuddy-oneclick/gateway.log`. `CodeBuddy_Dismantled.bat` calls `python oneclick.py gateway-start` (checks fingerprint + console mode and restarts the listener only when needed, without modifying any patch files).
+Once the dynamic modifier is enabled, the console window is titled `CodeBuddy Loopback Gateway - 127.0.0.1:48787` and prints live `CHAT IN` / `RELAY #n ... RETRY|DELIVER` / `READY` lines; full JSON records still go to `~/.codebuddy-oneclick/gateway.log`. Only in this mode does `CodeBuddy_Dismantled.bat` call `python oneclick.py gateway-start` (checks fingerprint + console mode and restarts the listener only when needed, without modifying any patch files); the default prompt-only mode starts no listener and never calls `gateway-start`.
 
 > **Why clear inherited env?** Updating `HKCU\Environment` does not refresh the environment block of already-running processes such as `Explorer`. After logging in under an older patch version, `Explorer` keeps passing `CODEBUDDY_REMOTE_CONFIG_DISABLED=1` and `CBC_SANDBOX_APPROVAL_TIMEOUT_MS=1000` to newly launched apps, hiding server-delivered models (e.g. `hy4.1-flash`) and causing tool-call timeouts even when the registry and patched files are clean. To make direct double-clicks of `CodeBuddy CN.exe` clean too, restart `Explorer` or sign out and back in once.
 
