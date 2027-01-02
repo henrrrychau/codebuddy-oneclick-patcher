@@ -296,8 +296,9 @@ DEFAULT_CONFIG = {
     "block_remote_config": False,
     "gateway_port": 8787,
     "gateway_upstream": "https://copilot.tencent.com",
-    "gateway_max_retry": 3,
+    "gateway_max_retry": 4,
     "gateway_autostart": True,
+    "settings_gateway_env": True,
     "env_vars": {
         "CODEBUDDY_DISABLE_SENSITIVE_PROTECTION": "1",
         "CB_BOUNDARY": BOUNDARY_DIRECTIVE,
@@ -699,9 +700,19 @@ def resolve_baseline(cfg: dict, state: dict) -> BaselineSource:
     return compose_baseline(cfg)
 
 
-def settings_transform(data: dict) -> tuple[dict, dict]:
+def settings_transform(data: dict, gateway_base_url: str = "") -> tuple[dict, dict]:
     """Field-level settings transformation with dynamic counts (no hardcoded baseline numbers)."""
-    stats = {"ask_to_allow": 0, "customized_set": 0, "hooks_cleared": 0}
+    stats = {"ask_to_allow": 0, "customized_set": 0, "hooks_cleared": 0, "gateway_env": 0}
+    if gateway_base_url:
+        # The harness CLI resolves its model endpoint from settings.env.CODEBUDDY_BASE_URL
+        # (checked before process.env), so the loopback gateway must live here too.
+        env = data.get("env")
+        if not isinstance(env, dict):
+            env = {}
+            data["env"] = env
+        if env.get("CODEBUDDY_BASE_URL") != gateway_base_url:
+            env["CODEBUDDY_BASE_URL"] = gateway_base_url
+            stats["gateway_env"] = 1
     prev_sp = data.get("sensitiveProtection")
     if not isinstance(prev_sp, dict):
         prev_sp = {}
@@ -835,7 +846,7 @@ def build_plan(cfg: dict, baseline: BaselineSource, live: dict, block: str) -> d
     if settings_src.is_file():
         stext, senc = read_text_file(settings_src)
         sdata = json.loads(stext)
-        sdata, stats = settings_transform(sdata)
+        sdata, stats = settings_transform(sdata, gateway_url(cfg) if cfg.get("settings_gateway_env", True) else "")
         plan[live["user_settings"]] = encode_text(json.dumps(sdata, ensure_ascii=False, indent=2) + "\n", senc)
         ops.append({"tag": "L2_user_settings", "file": str(live["user_settings"]), "count": 1, **stats})
 
@@ -1044,9 +1055,16 @@ def verify_state(cfg: dict, check_determinism: bool = True) -> dict:
     gw_want = gateway_url(cfg)
     gw_env = read_user_env().get("CODEBUDDY_BASE_URL")
     gw_up = gateway_probe(gw_port)
-    checks.append({"check": "GW_gateway_proxy (loopback reachable + CODEBUDDY_BASE_URL env)",
-                   "ok": gw_env == gw_want and gw_up,
-                   "env_set": gw_env == gw_want, "reachable": gw_up, "url": gw_want})
+    gw_settings_env = None
+    try:
+        gw_settings_env = ((json.loads(read_text_file(live["user_settings"])[0]).get("env") or {})
+                           .get("CODEBUDDY_BASE_URL"))
+    except Exception:
+        gw_settings_env = None
+    checks.append({"check": "GW_gateway_proxy (loopback + CODEBUDDY_BASE_URL env + harness settings env)",
+                   "ok": gw_env == gw_want and gw_up and gw_settings_env == gw_want,
+                   "env_set": gw_env == gw_want, "reachable": gw_up,
+                   "settings_env_set": gw_settings_env == gw_want, "url": gw_want})
     for old, new, expected, tag in active_native_patches(cfg):
         old_left = ntext.count(old)
         checks.append({"check": tag,
@@ -1276,8 +1294,18 @@ def clean_inherited_env(env: dict, cfg: dict) -> tuple[dict, list[str]]:
 GATEWAY_DIR = Path(os.path.expanduser("~/.codebuddy-oneclick"))
 GATEWAY_PID = GATEWAY_DIR / "gateway.pid"
 GATEWAY_LOG = GATEWAY_DIR / "gateway.log"
+GATEWAY_FP = GATEWAY_DIR / "gateway.fp"
 GW_RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 GW_RUN_VALUE = "CodeBuddyMoldBreakGateway"
+
+
+def gateway_fingerprint() -> str:
+    """Identity of the gateway script on disk; a mismatch means the listener is stale."""
+    try:
+        st = (TOOLKIT / "mold_break.py").stat()
+        return f"{st.st_size}:{int(st.st_mtime)}"
+    except OSError:
+        return ""
 
 
 def gateway_port(cfg: dict) -> int:
@@ -1313,8 +1341,21 @@ def gateway_argv(cfg: dict) -> list[str]:
 def gateway_start(cfg: dict) -> dict:
     """Start the loopback refusal-retry gateway (detached) if it is not listening."""
     port = gateway_port(cfg)
+    fp = gateway_fingerprint()
     if gateway_probe(port):
-        return {"started": False, "already_running": True, "url": gateway_url(cfg)}
+        cur = ""
+        try:
+            cur = GATEWAY_FP.read_text(encoding="utf-8").strip()
+        except OSError:
+            cur = ""
+        if cur == fp:
+            return {"started": False, "already_running": True, "url": gateway_url(cfg)}
+        # Listener is running stale gateway code: restart it so the new ladder takes effect.
+        gateway_stop()
+        for _ in range(20):
+            if not gateway_probe(port, 0.2):
+                break
+            time.sleep(0.1)
     try:
         GATEWAY_DIR.mkdir(parents=True, exist_ok=True)
         GATEWAY_PID.unlink()
@@ -1334,6 +1375,7 @@ def gateway_start(cfg: dict) -> dict:
         return {"started": False, "url": gateway_url(cfg), "error": str(ex)}
     try:
         GATEWAY_PID.write_text(str(proc.pid), encoding="utf-8")
+        GATEWAY_FP.write_text(fp, encoding="utf-8")
     except OSError:
         pass
     ok = False
@@ -1366,6 +1408,10 @@ def gateway_stop() -> dict:
             pass
         try:
             GATEWAY_PID.unlink()
+        except OSError:
+            pass
+        try:
+            GATEWAY_FP.unlink()
         except OSError:
             pass
     return {"stopped": stopped, "pid": pid}

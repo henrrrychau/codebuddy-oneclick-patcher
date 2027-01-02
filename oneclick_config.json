@@ -23,6 +23,7 @@
   ],
   "gateway_port": 8787,
   "gateway_upstream": "https://copilot.tencent.com",
-  "gateway_max_retry": 3,
-  "gateway_autostart": true
+  "gateway_max_retry": 4,
+  "gateway_autostart": true,
+  "settings_gateway_env": true
 }
