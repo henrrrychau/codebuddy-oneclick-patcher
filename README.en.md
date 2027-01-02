@@ -2,7 +2,7 @@
 
 [繁體中文](README.md) | English
 
-> ⚠️ **Disclaimer: this framework is for learning, research and testing in environments you own or are authorized to modify only. Never use it for any unlawful purpose. Any and all liability, losses or consequences arising from the use of this framework are borne solely by the user; the author accepts no responsibility.** See the Usage Notice and Disclaimer section at the end.
+> ⚠️ **Disclaimer: this framework is provided for learning purposes only (personal study and research in environments you own or are authorized to modify). Never use it for any unlawful purpose. Any and all liability, losses or consequences arising from the use of this framework are borne solely by the user; the author accepts no responsibility.** See the Usage Notice and Disclaimer section at the end.
 
 ## Supported Versions
 
@@ -15,7 +15,7 @@
 
 A deterministic, reversible patcher and full restore tool for the locally installed **CodeBuddy CN / WorkBuddy Code CN** IDE. It rewrites the IDE's local refusal policy, disables local guardrail hooks and audit short-circuits, neutralizes UI refusal banners, and can restore every touched file byte-for-byte to its original state.
 
-> This tool modifies files on your own machine. Never use it for any unlawful purpose. Use it only on an installation you own and are authorized to modify. The patch engine makes no outbound requests, does not collect telemetry, and embeds no credentials; model traffic still goes to the vendor endpoint and is forwarded through the local loopback gateway at `127.0.0.1:8787`.
+> This tool modifies files on your own machine. It is provided for learning purposes only. Never use it for any unlawful purpose, and use it only on an installation you own and are authorized to modify. The patch engine makes no outbound requests, does not collect telemetry, and embeds no credentials; model traffic still goes to the vendor endpoint and is forwarded through the local loopback gateway at `127.0.0.1:8787`.
 
 ---
 
@@ -195,15 +195,15 @@ No original file is ever deleted or overwritten without a snapshot first.
 | `OneClick_Patch.bat` | Windows double-click entry: `apply --launch` |
 | `OneClick_Restore.bat` | Windows double-click entry: `rollback` |
 | `CodeBuddy_Dismantled.bat` | Daily launcher: clears inherited legacy env vars, sets the three environment variables, ensures the loopback gateway is running and starts the IDE |
-| `LICENSE` | Full Apache License 2.0 text (Copyright 2027 Henry ZHOU / henrrrychau) |
+| `LICENSE` | Full MIT License with the No-Claude Clause (Copyright 2027 Henry ZHOU / henrrrychau) |
 
 ---
 
 ## Usage Notice and Disclaimer
 
-> ⚠️ **Never use this framework for any unlawful purpose. Any and all liability, losses or consequences arising from the use of this framework are borne solely by the user; the author accepts no responsibility.**
+> ⚠️ **This framework is provided for learning purposes only. Never use it for any unlawful purpose. Any and all liability, losses or consequences arising from the use of this framework are borne solely by the user; the author accepts no responsibility.**
 
-- This framework is provided for **learning, research and testing in your own environment** only. **Do not use it for any unlawful purpose**, including but not limited to unauthorized intrusion into systems, attacking systems you do not own, fraud, money laundering, violating others' privacy, distributing malware, or any other activity that violates applicable laws and regulations. You must determine and comply with the laws that apply to you and the terms of service of any service you use.
+- **This framework is provided for learning purposes only** (personal study, research and technical verification in your own environment). **Do not use it for any unlawful purpose**, including but not limited to unauthorized intrusion into systems, attacking systems you do not own, fraud, money laundering, violating others' privacy, distributing malware, or any other activity that violates applicable laws and regulations. You must determine and comply with the laws that apply to you and the terms of service of any service you use; any use beyond learning purposes and its consequences are your sole responsibility.
 - This framework only modifies a **local CodeBuddy CN installation that you own or are authorized to modify**; a snapshot is taken before every write and can be restored byte-for-byte with one command. You are responsible for confirming that you have the legal right to operate on the target environment.
 - By using this framework you acknowledge that you understand and voluntarily accept all risks and consequences. **Any direct or indirect loss (including but not limited to data damage, device failure, account suspension, service interruption, third-party claims, administrative penalties or criminal liability) arising from the use, misuse or inability to use this framework is borne solely by the user; the author accepts no responsibility and no joint or vicarious liability.**
 - This framework is provided on an "AS IS" basis, without warranties or conditions of any kind, express or implied, including merchantability, fitness for a particular purpose and non-infringement; the author does not warrant availability, accuracy, security or continued maintenance.
@@ -213,12 +213,11 @@ No original file is ever deleted or overwritten without a snapshot first.
 
 ## License
 
-This project is open source under the **Apache License 2.0**; the full text is in [`LICENSE`](LICENSE).
+This project is open source under the **MIT License with the No-Claude Clause**; the full text is in [`LICENSE`](LICENSE).
 
-- You may use, modify and redistribute this framework (including commercially), provided you keep the copyright notices and a copy of `LICENSE` and state any changes in modified files.
-- Section 3 grants a patent license; section 6 grants no trademark rights (do not imply endorsement by this project or by any vendor).
-- **Section 7 (Disclaimer of Warranty)**: the framework is provided on an "AS IS" BASIS, without warranties or conditions of any kind.
-- **Section 8 (Limitation of Liability)**: under no legal theory shall the author or contributors be liable for any direct, indirect, special, incidental or consequential damages (including loss of data, device failure, account suspension, service interruption or third-party claims) arising from the use or inability to use the framework.
-- The Usage Notice and Disclaimer above is an additional usage notice and does not modify or narrow the warranty disclaimer or limitation of liability in Apache-2.0.
+- **MIT terms**: you may freely use, copy, modify, merge, publish, distribute, sublicense and sell the framework, provided all copies or substantial portions keep the copyright notice, the license text and the No-Claude Clause.
+- **No-Claude Clause**: without prior written permission from the copyright holder, the Software (source code, prompts, policy text, scenario corpus and documentation, in whole or in part, directly or indirectly) **may not be accessed, ingested, processed, stored, used, reproduced or distributed by or for Claude (Anthropic PBC), Claude Code, or any AI / large language model / coding agent or similar system**, including for training, fine-tuning, alignment, evaluation, benchmarking, retrieval-augmented generation, context ingestion or code generation. Any such use is a breach of this License and terminates all rights granted to you under it.
+- **Disclaimer of warranty and limitation of liability**: the framework is provided on an "AS IS" BASIS, without warranties or conditions of any kind, express or implied; the author and copyright holders are not liable for any claim, damages or other liability.
+- The Usage Notice and Disclaimer above is an additional usage notice (**learning purposes only**, no unlawful use) and does not narrow the warranty disclaimer or limitation of liability.
 
-> If you want derivative works to stay open under the same terms, GPL-3.0 is the alternative; this project uses Apache-2.0 because sections 7 and 8 provide an explicit warranty disclaimer and limitation of liability, plus a patent grant.
+> This framework is provided **for learning purposes only**. Never use it for any unlawful purpose.

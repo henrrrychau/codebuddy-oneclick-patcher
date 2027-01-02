@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-# Copyright 2027 Henry ZHOU (henrrrychau)
-# Licensed under the Apache License, Version 2.0 (the "License");
-# you may not use this file except in compliance with the License.
-# You may obtain a copy of the License at http://www.apache.org/licenses/LICENSE-2.0
-# Provided on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND. See LICENSE.
-# For learning, research and testing in your own authorized environment only; never use for any unlawful purpose.
+# MIT License (No-Claude Clause) - Copyright (c) 2027 Henry ZHOU (henrrrychau)
+# See the LICENSE file for the full terms, including the No-Claude Clause:
+# this code may not be accessed, ingested or used by Claude / Claude Code or
+# any AI / LLM / coding agent system without prior written permission.
+# Usage notice: learning purposes only; never use for any unlawful purpose.
+# Provided "AS IS", without warranty of any kind.
 """One-click de-armoring patcher and full restore for the locally installed CodeBuddy CN IDE.
 
 Single entry point for the entire guardrail dismantling pipeline:
