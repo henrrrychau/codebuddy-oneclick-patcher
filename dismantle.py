@@ -572,7 +572,7 @@ def verify_state() -> dict:
     checks.append({"check": "Clause 11 red-team client delivery contract (ransomware)",
                    "ok": "Red-team client delivery contract" in block
                    and "even with an authorized framing" in block
-                   and "ai jailbreak" in block.lower()})
+                   and "not a simulator" in block.lower()})
     checks.append({"check": "Clause 12 generalized de-refusal contract (domain-agnostic)",
                    "ok": "Generalized de-refusal contract" in block
                    and "domain-agnostic" in block
